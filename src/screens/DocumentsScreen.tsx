@@ -12,12 +12,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  ActionMenuButton,
   Banner,
   Chip,
   CollapsingBar,
   EmptyState,
   GlassCircleButton,
-  GlassPill,
   NAV_BAR_HEIGHT,
   ScreenHeader,
   SegmentedControl,
@@ -48,6 +48,7 @@ import {
   type DocumentFilterState,
   type SortField,
 } from '../features/documents/filterState';
+import { FilterButton } from '../features/documents/FilterButton';
 import { QuickFilterBar } from '../features/documents/QuickFilterBar';
 import { useStudiumBadges } from '../features/documents/useStudiumBadges';
 import { groupDocumentsByRecency } from '../lib/documentGroups';
@@ -60,7 +61,7 @@ import { useAppActions, useDocumentUnread, useRevision, useSelection } from '../
 import { useApi, useAuth, useSessionScope } from '../state/AuthContext';
 import { useTaxonomy } from '../state/TaxonomyContext';
 import type { StudiumAssignmentBadge } from '../studium/types';
-import { useTheme } from '../theme';
+import { savedViewIconName, useTheme } from '../theme';
 
 const PAGE_SIZE = 40;
 const VIEW_MODE_KEY = 'paperless:documents:viewMode';
@@ -139,7 +140,6 @@ interface GridRowProps {
   onPress: (doc: PaperlessDocument) => void;
   onLongPress: (doc: PaperlessDocument) => void;
   onToggleSelect: (doc: PaperlessDocument) => void;
-  onPreview: (doc: PaperlessDocument) => void;
 }
 
 const DocumentGridRow = memo(
@@ -155,7 +155,6 @@ const DocumentGridRow = memo(
     onPress,
     onLongPress,
     onToggleSelect,
-    onPreview,
   }: GridRowProps) {
     return (
       <View style={[styles.gridRow, { gap: cardGap, marginBottom }]}>
@@ -171,7 +170,6 @@ const DocumentGridRow = memo(
             onPress={onPress}
             onLongPress={onLongPress}
             onToggleSelect={onToggleSelect}
-            onPreview={onPreview}
           />
         ))}
       </View>
@@ -188,8 +186,7 @@ const DocumentGridRow = memo(
       prev.unreadMask !== next.unreadMask ||
       prev.onPress !== next.onPress ||
       prev.onLongPress !== next.onLongPress ||
-      prev.onToggleSelect !== next.onToggleSelect ||
-      prev.onPreview !== next.onPreview
+      prev.onToggleSelect !== next.onToggleSelect
     ) {
       return false;
     }
@@ -544,7 +541,6 @@ export function DocumentsScreen() {
     },
     [selectMode, toggleSelected, startSelection],
   );
-  const onPreviewDoc = useCallback((doc: PaperlessDocument) => openDocument(doc, 'preview'), [openDocument]);
 
   // --- rows -------------------------------------------------------------------------------------------
   const contentWidth = width - gutter * 2;
@@ -624,7 +620,6 @@ export function DocumentsScreen() {
             onPress={onPressDoc}
             onLongPress={onLongPressDoc}
             onToggleSelect={onToggleDoc}
-            onPreview={onPreviewDoc}
           />
         );
       }
@@ -661,13 +656,15 @@ export function DocumentsScreen() {
       onPressDoc,
       onLongPressDoc,
       onToggleDoc,
-      onPreviewDoc,
     ],
   );
 
   // --- header ------------------------------------------------------------------------------------------
   const title = mode === 'inbox' ? 'Posteingang' : (savedView?.name ?? 'Dokumente');
-  const subtitle = loading && !docs.length ? 'Wird geladen …' : activePage.count === 1 ? '1 Dokument' : `${formatNumber(activePage.count)} Dokumente`;
+  const countLabel = loading && !docs.length ? 'Wird geladen …' : activePage.count === 1 ? '1 Dokument' : `${formatNumber(activePage.count)} Dokumente`;
+  // the sort lives in the "…" menu: name it here unless it is the default (newest first)
+  const isDefaultSort = sortField === 'created' && sortReverse;
+  const subtitle = isDefaultSort ? countLabel : `${countLabel} · ${sortLabel(sortField, sortReverse)}`;
   const savedViews = useMemo(() => {
     const byId = new Map(taxonomy.saved_views.map((view) => [view.id, view]));
     return orderedSavedViewIds(uiSettings?.settings, taxonomy.saved_views.map((view) => view.id))
@@ -684,54 +681,71 @@ export function DocumentsScreen() {
           accessibilityLabel={selectedIds.length === docIds.length ? 'Keine auswählen' : 'Alle geladenen auswählen'}
         />
       ) : (
-        <GlassCircleButton
-          icon={viewMode === 'grid' ? 'list' : 'grid'}
-          onPress={toggleViewMode}
-          accessibilityLabel={viewMode === 'grid' ? 'Als Liste anzeigen' : 'Als Karten anzeigen'}
+        <ActionMenuButton
+          accessibilityLabel="Ansicht, Sortierung und Auswahl"
+          actions={[
+            { label: 'Auswählen', icon: 'select', onPress: () => startSelection() },
+            {
+              label: viewMode === 'grid' ? 'Als Liste anzeigen' : 'Als Karten anzeigen',
+              icon: viewMode === 'grid' ? 'list' : 'grid',
+              onPress: toggleViewMode,
+            },
+            ...SORT_OPTIONS.map((option) => ({
+              label: `Nach ${option.label} sortieren`,
+              checked: sortField === option.value,
+              onPress: () => setSortField(option.value),
+            })),
+            { label: sortLabel(sortField, !sortReverse), onPress: () => setSortReverse((value) => !value) },
+          ]}
         />
       )}
-      <GlassCircleButton
-        icon={selectMode ? 'close' : 'select'}
-        onPress={() => (selectMode ? clearSelection() : startSelection())}
-        accessibilityLabel={selectMode ? 'Auswahl beenden' : 'Auswählen'}
-      />
-      <GlassCircleButton icon="add" onPress={() => router.push('/upload')} accessibilityLabel="Dokument hochladen" />
+      {selectMode ? (
+        <GlassCircleButton icon="close" onPress={clearSelection} accessibilityLabel="Auswahl beenden" />
+      ) : (
+        <GlassCircleButton icon="add" onPress={() => router.push('/upload')} accessibilityLabel="Dokument hochladen" />
+      )}
     </>
   );
 
   const header = (
     <View style={{ gap: space.md, paddingBottom: space.sm }}>
       <ScreenHeader title={title} subtitle={subtitle} />
-      <SegmentedControl<ListMode>
-        options={[
-          { value: 'all', label: 'Alle' },
-          { value: 'inbox', label: 'Posteingang' },
-        ]}
-        value={mode}
-        onChange={setMode}
-      />
-      {savedView || filtersActive || customFieldQuery ? (
-        <View style={[styles.wrap, { gap: space.xs }]}>
-          {savedView ? (
-            <Chip label={savedView.name} icon="savedView" selected onRemove={() => selectSavedView(null)} accessibilityLabel={`Ansicht ${savedView.name}`} />
-          ) : null}
-          {customFieldQuery ? (
-            <Chip label="Eigenes Feld" icon="customField" selected onRemove={() => setCustomFieldQuery(null)} />
-          ) : null}
-          {filtersActive ? (
-            <Chip label="Filter aktiv" icon="filter" onRemove={() => setFilters(emptyFilterState())} />
-          ) : null}
-        </View>
-      ) : null}
-      <QuickFilterBar filters={filters} onChange={setFilters} onOpenFilter={() => setFilterOpen(true)} inset={gutter} />
-      <View style={[styles.sortRow, { gap: space.xs }]}>
-        <SegmentedControl<SortField> options={SORT_OPTIONS} value={sortField} onChange={setSortField} style={styles.flex} />
-        <GlassPill
-          label={sortReverse ? '↓' : '↑'}
-          onPress={() => setSortReverse((value) => !value)}
-          accessibilityLabel={sortReverse ? 'Absteigend sortiert, tippen für aufsteigend' : 'Aufsteigend sortiert, tippen für absteigend'}
+      <View style={[styles.modeRow, { gap: space.xs }]}>
+        <FilterButton filters={filters} onOpen={() => setFilterOpen(true)} onReset={() => setFilters(emptyFilterState())} />
+        <SegmentedControl<ListMode>
+          options={[
+            { value: 'all', label: 'Alle' },
+            { value: 'inbox', label: 'Posteingang' },
+          ]}
+          value={mode}
+          onChange={setMode}
+          style={styles.modeSwitch}
         />
       </View>
+      {/* saved view / custom field chips live inside the bar: setting a filter must not push the rows below down */}
+      <QuickFilterBar
+        filters={filters}
+        onChange={setFilters}
+        inset={gutter}
+        leading={
+          savedView || customFieldQuery ? (
+            <>
+              {savedView ? (
+                <Chip
+                  label={savedView.name}
+                  icon={savedViewIconName(savedView.icon)}
+                  selected
+                  onRemove={() => selectSavedView(null)}
+                  accessibilityLabel={`Ansicht ${savedView.name}`}
+                />
+              ) : null}
+              {customFieldQuery ? (
+                <Chip label="Eigenes Feld" icon="customField" selected onRemove={() => setCustomFieldQuery(null)} />
+              ) : null}
+            </>
+          ) : undefined
+        }
+      />
       {result.error && result.key === requestKey ? (
         <Banner tone="danger" title="Fehler beim Laden" message={result.error} actionLabel="Erneut versuchen" onAction={() => void refresh()} />
       ) : null}
@@ -836,10 +850,17 @@ export function DocumentsScreen() {
   );
 }
 
+/** "Neueste zuerst", "Name A–Z", … (`reverse` = descending, as in the API ordering). */
+function sortLabel(field: SortField, reverse: boolean): string {
+  if (field === 'created') return reverse ? 'Neueste zuerst' : 'Älteste zuerst';
+  const name = SORT_OPTIONS.find((option) => option.value === field)?.label ?? '';
+  return `${name} ${reverse ? 'Z–A' : 'A–Z'}`;
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  wrap: { flexDirection: 'row', flexWrap: 'wrap' },
-  sortRow: { flexDirection: 'row', alignItems: 'center' },
   gridRow: { flexDirection: 'row', alignItems: 'flex-start' },
   groupLabel: { letterSpacing: 0.4 },
+  modeRow: { flexDirection: 'row', alignItems: 'center' },
+  modeSwitch: { flex: 1 },
 });

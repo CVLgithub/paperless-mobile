@@ -36,7 +36,7 @@ import { useApi, useAuth, useSessionScope } from '../state/AuthContext';
 import { useTaxonomy } from '../state/TaxonomyContext';
 import { STUDIUM_STATUS_LABELS, type StudiumEvent, type StudiumEventStatus } from '../studium/types';
 import { eventTitle, formatTimeRange, seriesColor, statusIcon } from '../studium/utils';
-import { useTheme, type ColorTokenKey } from '../theme';
+import { savedViewIconName, useTheme, type ColorTokenKey } from '../theme';
 import type { StatusTone } from '../components/StatusBadge';
 
 const RECENT_COUNT = 8;
@@ -223,10 +223,12 @@ export function HomeScreen() {
   const columns = gridColumns(Math.min(width, 760 + gutter * 2));
   const cardWidth = Math.floor((Math.min(width, 760 + gutter * 2) - gutter * 2 - space.md * (columns - 1)) / columns);
 
-  const kpis: { key: string; label: string; value: string; icon: string; tint: ColorTokenKey; onPress?: () => void }[] = [
+  // short labels: the compact tiles leave ~70 pt for text on a 320 pt phone; the full name is read by VoiceOver
+  const kpis: { key: string; label: string; a11y: string; value: string; icon: string; tint: ColorTokenKey; onPress?: () => void }[] = [
     {
       key: 'total',
-      label: 'Dokumente gesamt',
+      label: 'Dokumente',
+      a11y: 'Dokumente gesamt',
       value: data.statistics ? formatNumber(data.statistics.documents_total ?? 0) : '–',
       icon: 'documents',
       tint: 'accent',
@@ -235,6 +237,7 @@ export function HomeScreen() {
     {
       key: 'inbox',
       label: 'Posteingang',
+      a11y: 'Posteingang',
       value: data.statistics ? formatNumber(inboxCount) : '–',
       icon: 'inbox',
       tint: inboxCount > 0 ? 'warn' : 'success',
@@ -242,7 +245,8 @@ export function HomeScreen() {
     },
     {
       key: 'studium',
-      label: 'Studium-Probleme',
+      label: 'Probleme',
+      a11y: 'Studium-Probleme',
       value: formatNumber(studiumProblemCount),
       icon: 'problems',
       tint: studiumProblemCount > 0 ? 'danger' : 'success',
@@ -250,7 +254,8 @@ export function HomeScreen() {
     },
     {
       key: 'tasks',
-      label: 'Aktive Aufgaben',
+      label: 'Aufgaben',
+      a11y: 'Aktive Aufgaben',
       value: data.activeTasks === null && !runningJobs ? '–' : formatNumber(activeTasks),
       icon: 'tasks',
       tint: activeTasks > 0 ? 'accent' : 'textSecondary',
@@ -258,16 +263,18 @@ export function HomeScreen() {
     },
   ];
 
+  // settings and the version inbox are rows in "Ablage"; here the inbox button only appears while something is unread
   const trailing = (
     <>
-      <GlassCircleButton
-        icon="versionInbox"
-        badge={versionInboxUnread || undefined}
-        onPress={() => router.push('/version-inbox')}
-        accessibilityLabel={versionInboxUnread ? `Neue Versionen, ${versionInboxUnread} ungelesen` : 'Neue Versionen'}
-      />
+      {versionInboxUnread ? (
+        <GlassCircleButton
+          icon="versionInbox"
+          badge={versionInboxUnread}
+          onPress={() => router.push('/version-inbox')}
+          accessibilityLabel={`Neue Versionen, ${versionInboxUnread} ungelesen`}
+        />
+      ) : null}
       <GlassCircleButton icon="add" onPress={() => router.push('/upload')} accessibilityLabel="Dokument hochladen" />
-      <GlassCircleButton icon="settings" onPress={() => router.push('/einstellungen')} accessibilityLabel="Einstellungen" />
     </>
   );
 
@@ -294,22 +301,26 @@ export function HomeScreen() {
               kpi.onPress?.();
             }}
             accessibilityRole="button"
-            accessibilityLabel={`${kpi.label}: ${kpi.value}`}
+            accessibilityLabel={`${kpi.a11y}: ${kpi.value}`}
             style={({ pressed }) => [{ width: kpiWidth, opacity: pressed ? 0.8 : 1 }]}
           >
-            <GlassSurface radius={radius.card} solidFallbackColor={colors.surface} style={[styles.kpi, { padding: space.md, gap: space.xs }]}>
-              <View style={styles.kpiTop}>
-                <View style={[styles.kpiIcon, { backgroundColor: colors.subtle }]}>
-                  <Icon name={kpi.icon} size={15} color={kpi.tint} weight="semibold" />
-                </View>
-                <Icon name="chevronRight" size={11} color="textTertiary" weight="semibold" />
+            {/* compact tile: icon beside number and label (half the height of the stacked version) */}
+            <GlassSurface
+              radius={radius.card}
+              solidFallbackColor={colors.surface}
+              style={[styles.kpi, { paddingHorizontal: space.sm, paddingVertical: space.sm, gap: space.sm }]}
+            >
+              <View style={[styles.kpiIcon, { backgroundColor: colors.subtle }]}>
+                <Icon name={kpi.icon} size={15} color={kpi.tint} weight="semibold" />
               </View>
-              <Text variant="title2" tabular numberOfLines={1}>
-                {kpi.value}
-              </Text>
-              <Text variant="caption1" color="textSecondary" numberOfLines={1}>
-                {kpi.label}
-              </Text>
+              <View style={styles.kpiText}>
+                <Text variant="title3" weight="700" tabular numberOfLines={1}>
+                  {kpi.value}
+                </Text>
+                <Text variant="caption1" color="textSecondary" numberOfLines={1}>
+                  {kpi.label}
+                </Text>
+              </View>
             </GlassSurface>
           </Pressable>
         ))}
@@ -334,7 +345,12 @@ export function HomeScreen() {
                     subtitle={[formatTimeRange(event), event.location].filter(Boolean).join(' · ')}
                     numberOfLines={1}
                     leading={<View style={[styles.stripe, { backgroundColor: seriesColor(event.series) }]} />}
-                    accessory={<StatusBadge label={STUDIUM_STATUS_LABELS[event.status]} tone={statusTone(event.status)} icon={icon} />}
+                    // "Bevorstehend" on every row of today said nothing: only deviations get a badge
+                    accessory={
+                      QUIET_STATUSES.has(event.status) ? undefined : (
+                        <StatusBadge label={STUDIUM_STATUS_LABELS[event.status]} tone={statusTone(event.status)} icon={icon} />
+                      )
+                    }
                     chevron
                     onPress={() => router.push({ pathname: '/studium-event/[id]', params: { id: String(event.id) } })}
                     isLast={index === data.events!.length - 1}
@@ -393,7 +409,7 @@ export function HomeScreen() {
               <ListRow
                 key={view.id}
                 title={view.name}
-                icon="savedView"
+                icon={savedViewIconName(view.icon)}
                 chevron
                 onPress={() => router.push({ pathname: '/(tabs)/dokumente', params: { savedViewId: String(view.id) } })}
                 isLast={index === favorites.length - 1}
@@ -441,11 +457,14 @@ export function HomeScreen() {
   );
 }
 
+/** Statuses that need no badge in "Studium heute" (the normal case of a day's events). */
+const QUIET_STATUSES: ReadonlySet<StudiumEventStatus> = new Set<StudiumEventStatus>(['upcoming', 'neutral']);
+
 const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap' },
   row: { flexDirection: 'row', alignItems: 'flex-start' },
-  kpi: { minHeight: 112 },
-  kpiTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  kpiIcon: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  kpi: { flexDirection: 'row', alignItems: 'center', minHeight: 60 },
+  kpiText: { flex: 1, minWidth: 0 },
+  kpiIcon: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   stripe: { width: 4, alignSelf: 'stretch', borderRadius: 2, minHeight: 32 },
 });

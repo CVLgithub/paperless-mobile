@@ -334,6 +334,10 @@ function EventOption({
   onPress: () => void;
 }) {
   const { colors, space } = useTheme();
+  const docCount = event.documents.length;
+  const meta = [dateLabel(event), event.cancelled ? 'ausgefallen' : null, docCount > 0 ? `${docCount} Dok.` : null]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <Pressable
       onPress={() => {
@@ -342,13 +346,13 @@ function EventOption({
       }}
       accessibilityRole="radio"
       accessibilityState={{ selected }}
-      accessibilityLabel={`${eventTitle(event)}, ${dateLabel(event)}${event.cancelled ? ', ausgefallen' : ''}${current ? ', aktuell' : ''}`}
+      accessibilityLabel={`${eventTitle(event)}, ${dateLabel(event)}${event.cancelled ? ', ausgefallen' : ''}${docCount > 0 ? `, ${docCount === 1 ? '1 Dokument' : `${docCount} Dokumente`}` : ''}${current ? ', aktuell' : ''}`}
       style={({ pressed }) => [
         styles.row,
         {
           minHeight: 48,
           paddingVertical: space.xs,
-          paddingLeft: space.xl + space.xs,
+          paddingLeft: space.lg,
           paddingRight: space.sm,
           gap: space.xs,
           borderTopWidth: StyleSheet.hairlineWidth,
@@ -367,20 +371,11 @@ function EventOption({
         >
           {eventTitle(event)}
         </Text>
-        <Text variant="footnote" color="textSecondary" numberOfLines={1}>
-          {dateLabel(event)}
+        <Text variant="footnote" color="textSecondary" numberOfLines={1} tabular>
+          {meta}
         </Text>
       </View>
-      {event.cancelled ? <StatusBadge label="ausgefallen" /> : null}
       {current ? <StatusBadge label="aktuell" tone="accent" /> : null}
-      {event.documents.length > 0 ? (
-        <View style={[styles.row, { gap: 2 }]} accessibilityLabel={`${event.documents.length} Dokument(e) am Termin`}>
-          <Icon name="documents" size={12} color="textTertiary" />
-          <Text variant="caption1" color="textTertiary" tabular>
-            {event.documents.length}
-          </Text>
-        </View>
-      ) : null}
       {selected ? <Icon name="check" size={16} color="accent" weight="semibold" /> : null}
     </Pressable>
   );

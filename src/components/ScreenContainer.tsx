@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { inlineTitleOffset } from '../lib/headerLayout';
 import { useTheme } from '../theme';
 import { GlassGroup } from './GlassSurface';
 import { ScreenHeader } from './ScreenHeader';
@@ -39,6 +40,12 @@ export function useScreenGutter(): number {
 }
 
 /**
+ * Space the bar material extends below the button row, so the 44 pt glass
+ * buttons do not sit on (or hang over) the bar's bottom edge.
+ */
+const BAR_BOTTOM_PADDING = 8;
+
+/**
  * Pinned bar of the collapsing header: transparent at rest (bar buttons float
  * over the page), material plus small inline title once the large title has
  * scrolled away. Drawn in JS so it works the same in Expo Go and in builds.
@@ -56,11 +63,20 @@ export function CollapsingBar({
 }) {
   const { colors, isDark, layout, space } = useTheme();
   const insets = useSafeAreaInsets();
+  const [rowWidth, setRowWidth] = useState(0);
+  const [leadingWidth, setLeadingWidth] = useState(0);
+  const [trailingWidth, setTrailingWidth] = useState(0);
+  const [titleWidth, setTitleWidth] = useState(0);
   const barOpacity = scrollY.interpolate({ inputRange: [...BAR_FADE], outputRange: [0, 1], extrapolate: 'clamp' });
   const titleOpacity = scrollY.interpolate({ inputRange: [...INLINE_TITLE_FADE], outputRange: [0, 1], extrapolate: 'clamp' });
 
+  // free region for the inline title, in row coordinates (the row has `gutter` padding)
+  const regionStart = gutter + (header.leading && leadingWidth ? leadingWidth + space.xs : 0);
+  const regionEnd = rowWidth - gutter - (header.trailing && trailingWidth ? trailingWidth + space.xs : 0);
+  const titleShift = inlineTitleOffset(rowWidth, regionStart, regionEnd, titleWidth);
+
   return (
-    <View pointerEvents="box-none" style={[styles.bar, { height: insets.top + NAV_BAR_HEIGHT }]}>
+    <View pointerEvents="box-none" style={[styles.bar, { height: insets.top + NAV_BAR_HEIGHT + BAR_BOTTOM_PADDING }]}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: barOpacity }]}>
         <BlurView intensity={layout.glassBlurIntensity} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
         <View
@@ -72,22 +88,38 @@ export function CollapsingBar({
       </Animated.View>
       <View
         pointerEvents="box-none"
+        onLayout={(e) => setRowWidth(Math.round(e.nativeEvent.layout.width))}
         style={[styles.barRow, { marginTop: insets.top, paddingHorizontal: gutter, maxWidth: layout.maxContentWidth + gutter * 2 }]}
       >
-        <View pointerEvents="box-none" style={[styles.barSide, styles.barLeading]}>
+        {rowWidth > 0 ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.barTitle, { left: regionStart, width: Math.max(0, regionEnd - regionStart), opacity: titleOpacity }]}
+            importantForAccessibility="no-hide-descendants"
+            accessibilityElementsHidden
+          >
+            <View
+              style={[styles.barTitleText, { transform: [{ translateX: titleShift }] }]}
+              onLayout={(e) => setTitleWidth(Math.ceil(e.nativeEvent.layout.width))}
+            >
+              <Text variant="headline" numberOfLines={1}>
+                {header.title}
+              </Text>
+            </View>
+          </Animated.View>
+        ) : null}
+        <View
+          pointerEvents="box-none"
+          style={styles.barSide}
+          onLayout={(e) => setLeadingWidth(Math.ceil(e.nativeEvent.layout.width))}
+        >
           {header.leading}
         </View>
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.barTitle, { opacity: titleOpacity }]}
-          importantForAccessibility="no-hide-descendants"
-          accessibilityElementsHidden
+        <View
+          pointerEvents="box-none"
+          style={styles.barSide}
+          onLayout={(e) => setTrailingWidth(Math.ceil(e.nativeEvent.layout.width))}
         >
-          <Text variant="headline" numberOfLines={1}>
-            {header.title}
-          </Text>
-        </Animated.View>
-        <View pointerEvents="box-none" style={[styles.barSide, styles.barTrailing]}>
           {header.trailing ? <GlassGroup spacing={space.xs}>{header.trailing}</GlassGroup> : null}
         </View>
       </View>
@@ -190,9 +222,15 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   inner: { width: '100%', alignSelf: 'center' },
   bar: { position: 'absolute', top: 0, left: 0, right: 0 },
-  barRow: { height: NAV_BAR_HEIGHT, width: '100%', alignSelf: 'center', flexDirection: 'row', alignItems: 'center' },
-  barSide: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  barLeading: { justifyContent: 'flex-start' },
-  barTrailing: { justifyContent: 'flex-end' },
-  barTitle: { flexShrink: 1, maxWidth: '60%', alignItems: 'center' },
+  barRow: {
+    height: NAV_BAR_HEIGHT,
+    width: '100%',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  barSide: { flexDirection: 'row', alignItems: 'center', flexShrink: 0 },
+  barTitle: { position: 'absolute', top: 0, bottom: 0, justifyContent: 'center', alignItems: 'flex-start' },
+  barTitleText: { maxWidth: '100%' },
 });

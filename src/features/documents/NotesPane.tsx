@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, EmptyState, Icon, SegmentedControl, StatusBadge, Text, TextField, useToast } from '../../components';
+import { Button, EmptyState, Icon, SegmentedControl, Text, TextField, useToast } from '../../components';
 import { describeApiError } from '../../api/client';
 import type { DocumentNote, NoteFormat } from '../../api/types';
 import { formatDateTime } from '../../lib/format';
@@ -144,17 +144,16 @@ export function NotesPane({ documentId }: { documentId: number }) {
             key={note.id}
             style={[styles.note, { backgroundColor: colors.surface, borderRadius: radius.md, padding: space.sm, gap: space.xs, borderColor: colors.borderSubtle }]}
           >
+            {/* author and time in one quiet line; delete stays one tap away but not in red next to the text */}
             <View style={[styles.row, { gap: space.xs }]}>
-              <Icon name="user" size={14} color="textSecondary" />
-              <Text variant="footnote" weight="600" style={styles.flex} numberOfLines={1}>
-                {noteAuthor(note)}
+              <Text variant="caption1" color="textSecondary" style={styles.flex} numberOfLines={1}>
+                <Text variant="caption1" weight="600" color="textSecondary">
+                  {noteAuthor(note)}
+                </Text>
+                {` · ${formatDateTime(note.created)}`}
               </Text>
-              {note.format === 'markdown' ? <StatusBadge label="Markdown" /> : null}
-              <Text variant="caption1" color="textSecondary" tabular>
-                {formatDateTime(note.created)}
-              </Text>
-              <Pressable onPress={() => remove(note)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Notiz löschen">
-                <Icon name="trash" size={15} color="danger" />
+              <Pressable onPress={() => remove(note)} hitSlop={12} accessibilityRole="button" accessibilityLabel="Notiz löschen">
+                <Icon name="trash" size={14} color="textTertiary" />
               </Pressable>
             </View>
             <Text variant="subheadline" selectable>

@@ -1,12 +1,12 @@
 import React, { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { Chip, DocumentThumbnail, Icon, Text } from '../../components';
+import { DocumentThumbnail, Icon, Text } from '../../components';
 import type { PaperlessDocument } from '../../api/types';
 import { formatDate } from '../../lib/format';
 import { impactLight } from '../../lib/haptics';
 import { useTaxonomyLookup } from '../../state/TaxonomyContext';
 import type { StudiumAssignmentBadge } from '../../studium/types';
-import { correspondentColor, useTheme } from '../../theme';
+import { correspondentColor, isHexColor, useTheme } from '../../theme';
 import { visibleTagIds } from './filterState';
 import { StudiumBadge } from './StudiumBadge';
 
@@ -22,7 +22,7 @@ export interface DocumentListRowProps {
   onToggleSelect?: (doc: PaperlessDocument) => void;
 }
 
-/** Compact list row: select circle, 34×44 thumbnail, title, meta, badges, tag pills. */
+/** Compact list row: select circle, 34×44 thumbnail, title, one meta line, badges + tag dots. */
 export const DocumentListRow = memo(function DocumentListRow({
   doc,
   badge,
@@ -39,7 +39,7 @@ export const DocumentListRow = memo(function DocumentListRow({
   const correspondent = doc.correspondent ? taxonomy.correspondentById(doc.correspondent)?.name : undefined;
   const typeName = doc.document_type ? taxonomy.documentTypeById(doc.document_type)?.name : undefined;
   const versionCount = doc.versions?.length ?? 0;
-  const tags = visibleTagIds(doc, taxonomy.inboxTagIds, 3);
+  const tags = visibleTagIds(doc, taxonomy.inboxTagIds, 5);
   const title = doc.title || 'Ohne Titel';
 
   return (
@@ -71,25 +71,17 @@ export const DocumentListRow = memo(function DocumentListRow({
           <Text variant="subheadline" weight="600" numberOfLines={1}>
             {title}
           </Text>
-          <View style={[styles.meta, { gap: space.xxs + 2 }]}>
-            {correspondent ? (
-              <View style={[styles.meta, { gap: 4 }]}>
-                <View style={[styles.dot, { backgroundColor: correspondentColor(doc.correspondent) }]} />
-                <Text variant="caption1" color="textSecondary" numberOfLines={1} style={styles.shrink}>
-                  {correspondent}
-                </Text>
-              </View>
-            ) : null}
-            {typeName ? (
-              <View style={[styles.type, { backgroundColor: colors.pill }]}>
-                <Text variant="caption2" color="textSecondary" weight="600" numberOfLines={1}>
-                  {typeName}
-                </Text>
-              </View>
-            ) : null}
-          </View>
+          {correspondent || typeName ? (
+            // one quiet line instead of a dot, a name and a type pill side by side
+            <View style={[styles.line, { gap: 4 }]}>
+              {correspondent ? <View style={[styles.dot, { backgroundColor: correspondentColor(doc.correspondent) }]} /> : null}
+              <Text variant="caption1" color="textSecondary" numberOfLines={1} style={styles.shrink}>
+                {[correspondent, typeName].filter(Boolean).join(' · ')}
+              </Text>
+            </View>
+          ) : null}
           {badge?.event || badge?.problem || versionCount > 1 || tags.length ? (
-            <View style={[styles.meta, { gap: space.xxs }]}>
+            <View style={[styles.line, { gap: space.xxs }]}>
               <StudiumBadge badge={badge} />
               {versionCount > 1 ? (
                 <View style={[styles.type, { backgroundColor: unread ? colors.accentSoft : colors.pill }]}>
@@ -98,10 +90,19 @@ export const DocumentListRow = memo(function DocumentListRow({
                   </Text>
                 </View>
               ) : null}
-              {tags.map((id) => {
-                const tag = taxonomy.tagById(id);
-                return tag ? <Chip key={id} label={tag.name} color={tag.color} size="small" /> : null;
-              })}
+              {tags.length ? (
+                // tag colours as dots (like the cards); the names are in the inspector and the filter
+                <View
+                  style={[styles.line, { gap: 3, marginLeft: 2 }]}
+                  accessible
+                  accessibilityLabel={`Tags: ${tags.map((id) => taxonomy.tagById(id)?.name).filter(Boolean).join(', ')}`}
+                >
+                  {tags.map((id) => {
+                    const color = taxonomy.tagById(id)?.color;
+                    return <View key={id} style={[styles.tagDot, { backgroundColor: isHexColor(color) ? color : colors.borderStrong }]} />;
+                  })}
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -124,9 +125,10 @@ export const DocumentListRow = memo(function DocumentListRow({
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
   body: { flex: 1, minWidth: 0 },
-  meta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
+  line: { flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
   shrink: { flexShrink: 1 },
   dot: { width: 7, height: 7, borderRadius: 4 },
+  tagDot: { width: 8, height: 8, borderRadius: 4 },
   type: { height: 18, borderRadius: 9, paddingHorizontal: 6, justifyContent: 'center' },
   trailing: { alignItems: 'flex-end', gap: 2 },
   separator: { height: StyleSheet.hairlineWidth },

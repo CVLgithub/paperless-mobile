@@ -4,11 +4,20 @@ import { Icon, Text } from '../../components';
 import { STUDIUM_PROBLEM_TEXTS, type StudiumEvent, type StudiumUnassignedDocument } from '../../studium/types';
 import { eventTitle, formatTime, shortMonth, WEEKDAYS_SHORT } from '../../studium/utils';
 import { hexWithAlpha, useTheme } from '../../theme';
-import { DOCS_PER_DAY, GRID_HEIGHT, GRID_HOURS, HOUR_PX, eventAccessibilityLabel, minutesIntoGrid, type WeekColumn } from './calendarModel';
+import {
+  DOCS_PER_DAY,
+  GRID_HEIGHT,
+  GRID_HOURS,
+  HOUR_PX,
+  WEEK_GRID_GUTTER,
+  eventAccessibilityLabel,
+  minutesIntoGrid,
+  type WeekColumn,
+} from './calendarModel';
 import { TileIcons, useTileColors } from './EventTileParts';
 import { openDocument, openEvent } from './navigation';
 
-const GUTTER = 36;
+const GUTTER = WEEK_GRID_GUTTER;
 
 function nowMinutes(): number | null {
   return minutesIntoGrid(new Date());

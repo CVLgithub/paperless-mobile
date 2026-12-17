@@ -16,7 +16,7 @@ import {
 import { useApi } from '../../state/AuthContext';
 import { useTaxonomy } from '../../state/TaxonomyContext';
 import { MODULE_COLOR_PALETTE, useTheme } from '../../theme';
-import { ColorSwatches, OptionPicker, SwitchRow } from './FormControls';
+import { ColorSwatches, OptionPicker, SavedViewIconPicker, SwitchRow } from './FormControls';
 import {
   DATA_TYPE_OPTIONS,
   KIND_META,
@@ -290,6 +290,12 @@ function EditorContent({
           maxLength={3}
           hint="Code aus drei Buchstaben. Leer lassen für die Währung der Spracheinstellung."
         />
+      ) : null}
+
+      {kind === 'saved_views' ? (
+        <Section title="Symbol">
+          <SavedViewIconPicker value={form.icon} onChange={(icon) => patch({ icon })} disabled={!editable} />
+        </Section>
       ) : null}
 
       {kind === 'saved_views' ? (

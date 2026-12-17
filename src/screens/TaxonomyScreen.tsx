@@ -34,7 +34,7 @@ import { plural } from '../lib/format';
 import { useAppActions } from '../state/AppStateContext';
 import { useAuth } from '../state/AuthContext';
 import { useTaxonomy, type TaxonomyLookupValue } from '../state/TaxonomyContext';
-import { correspondentColor, isHexColor, useTheme } from '../theme';
+import { correspondentColor, isHexColor, savedViewIconName, useTheme } from '../theme';
 
 function goBack() {
   if (router.canGoBack()) router.back();
@@ -383,7 +383,7 @@ const EntryRow = memo(function EntryRow({
             document_type: (id) => taxonomy.documentTypeById(id)?.name,
             storage_path: (id) => taxonomy.storagePathById(id)?.name,
           })}
-          icon={KIND_META.saved_views.icon}
+          icon={savedViewIconName((item as SavedView).icon)}
           isLast={isLast}
           onPress={() => showDocuments('saved_views', item.id)}
           accessory={<GlassCircleButton icon="edit" size={36} accessibilityLabel={`${item.name} bearbeiten`} onPress={handleEdit} />}

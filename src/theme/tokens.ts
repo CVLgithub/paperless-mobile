@@ -86,6 +86,10 @@ export interface ColorTokens {
   paperBorder: string;
   /** glyph colour of the thumbnail placeholder */
   paperGlyph: string;
+  /** search hits on a PDF page (pages stay white, so both modes share it) */
+  findHighlight: string;
+  /** the selected search hit */
+  findHighlightActive: string;
 
   // --- misc ---------------------------------------------------------------------
   shadow: string;
@@ -150,6 +154,8 @@ export const colors: Record<ResolvedThemeMode, ColorTokens> = {
     paper: '#ffffff',
     paperBorder: 'rgba(17, 17, 20, 0.08)',
     paperGlyph: '#c7c7cf',
+    findHighlight: 'rgba(255, 204, 0, 0.4)',
+    findHighlightActive: 'rgba(255, 149, 0, 0.7)',
 
     shadow: '#000000',
     transparent: 'transparent',
@@ -208,6 +214,8 @@ export const colors: Record<ResolvedThemeMode, ColorTokens> = {
     paper: '#ffffff',
     paperBorder: 'rgba(255, 255, 255, 0.14)',
     paperGlyph: '#c7c7cf',
+    findHighlight: 'rgba(255, 204, 0, 0.4)',
+    findHighlightActive: 'rgba(255, 149, 0, 0.7)',
 
     shadow: '#000000',
     transparent: 'transparent',

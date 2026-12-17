@@ -25,6 +25,7 @@ import {
   type QueryParams,
 } from '../../lib/filterRules';
 import type { TaxonomyListKind } from '../../state/TaxonomyContext';
+import { DEFAULT_SAVED_VIEW_ICON } from '../../theme/sfSymbols';
 
 export type StammdatenKind = TaxonomyListKind;
 export type StammdatenItem = Tag | Correspondent | DocumentType | StoragePath | CustomField | SavedView;
@@ -169,6 +170,8 @@ export interface EntryForm {
   currency: string;
   sortField: string;
   sortReverse: boolean;
+  /** saved view icon id (`SAVED_VIEW_ICONS`) */
+  icon: string;
 }
 
 export function formFromItem(kind: StammdatenKind, item: StammdatenItem | null, defaultColor: string): EntryForm {
@@ -185,11 +188,17 @@ export function formFromItem(kind: StammdatenKind, item: StammdatenItem | null, 
     currency: '',
     sortField: 'created',
     sortReverse: true,
+    icon: DEFAULT_SAVED_VIEW_ICON,
   };
   if (!item) return form;
   if (kind === 'saved_views') {
     const view = item as SavedView;
-    return { ...form, sortField: view.sort_field || 'created', sortReverse: view.sort_reverse };
+    return {
+      ...form,
+      sortField: view.sort_field || 'created',
+      sortReverse: view.sort_reverse,
+      icon: view.icon || DEFAULT_SAVED_VIEW_ICON,
+    };
   }
   if (kind === 'custom_fields') {
     const field = item as CustomField;
@@ -224,12 +233,15 @@ export function payloadFromForm(kind: StammdatenKind, form: EntryForm, item: Sta
   if (!name) return { ok: false, error: 'Bitte gib einen Namen ein.' };
 
   if (kind === 'saved_views') {
+    const storedIcon = (item as SavedView | null)?.icon || DEFAULT_SAVED_VIEW_ICON;
     return {
       ok: true,
       body: {
         name,
         sort_field: form.sortField,
         sort_reverse: form.sortReverse,
+        // only a changed icon, so an unchanged view never sends a field an older server lacks
+        ...(item && form.icon === storedIcon ? null : { icon: form.icon }),
         ...(item ? null : { filter_rules: [] }),
       },
     };

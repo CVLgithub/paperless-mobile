@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, EmptyState, Icon, InsetList, ListRow, Section, StatusBadge, Text, TextField, useToast } from '../../components';
+import { Button, EmptyState, Icon, InsetList, ListRow, Section, Text, TextField, useToast } from '../../components';
 import { describeApiError } from '../../api/client';
 import type { DocumentVersionInfo, PaperlessDocument } from '../../api/types';
 import { formatDateTime } from '../../lib/format';
@@ -110,7 +110,8 @@ export function VersionsPane({ doc, selectedVersionId, onPreviewVersion, onChang
               <ListRow
                 key={version.id}
                 title={version.version_label || `Version ${versionNumber(versions, index)}`}
-                subtitle={formatDateTime(version.added)}
+                // "Aktuell" / "Original" in the subtitle instead of two badges next to the title
+                subtitle={[index === 0 ? 'Aktuell' : null, version.is_root ? 'Original' : null, formatDateTime(version.added)].filter(Boolean).join(' · ')}
                 leading={
                   <View style={styles.badgeCol}>
                     <Text variant="headline" color={selected ? 'accent' : 'text'} tabular>
@@ -121,8 +122,6 @@ export function VersionsPane({ doc, selectedVersionId, onPreviewVersion, onChang
                 selected={selected}
                 accessory={
                   <View style={[styles.row, { gap: space.xs }]}>
-                    {index === 0 ? <StatusBadge label="Aktuell" tone="accent" /> : null}
-                    {version.is_root ? <StatusBadge label="Original" /> : null}
                     <Pressable
                       onPress={() => showActions(version, index)}
                       hitSlop={10}
@@ -156,7 +155,8 @@ export function VersionsPane({ doc, selectedVersionId, onPreviewVersion, onChang
             onPress={() => router.push({ pathname: '/upload', params: { versionForDocId: String(rootId) } })}
           />
           <Button
-            label="Bestehendes Dokument als Version hinzufügen"
+            label="Vorhandenes Dokument wählen"
+            accessibilityLabel="Bestehendes Dokument als Version hinzufügen"
             icon="versions"
             variant="secondary"
             fullWidth

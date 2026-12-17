@@ -1,12 +1,15 @@
 import React, { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Icon, Text } from '../../components';
-import { STUDIUM_ATTENDANCE_LABELS, type StudiumEvent } from '../../studium/types';
+import { STUDIUM_ATTENDANCE_LABELS, type StudiumEvent, type StudiumEventStatus } from '../../studium/types';
 import { attendanceIcon, eventTitle, seriesColor } from '../../studium/utils';
 import { useTheme } from '../../theme';
 import { attendanceAutoLabel, eventDateLabel } from './logic';
 import { openDocument, openEvent } from './navigation';
-import { ColorDot, DocTypeChip, Row, StatusChip } from './ui';
+import { ColorDot, DocTypeChip, StatusChip } from './ui';
+
+/** Statuses that are the normal case of a list of events (no badge line). */
+const QUIET_STATUSES: ReadonlySet<StudiumEventStatus> = new Set<StudiumEventStatus>(['upcoming', 'neutral']);
 
 /**
  * One event of the "Termine" list: title, date, status (with the quick done
@@ -27,8 +30,10 @@ export const EventRow = memo(function EventRow({
   const title = eventTitle(event);
   const docIds = event.documents.map((d) => d.id);
   const manual = event.attendance !== null;
-  const attendanceLabel = event.attendance ? STUDIUM_ATTENDANCE_LABELS[event.attendance] : attendanceAutoLabel(event);
   const attendanceValue = event.attendance ?? event.effective_attendance;
+  // compact label in the pill (muted styling already distinguishes automatic); full form stays in accessibilityLabel
+  const attendanceShort = attendanceValue ? STUDIUM_ATTENDANCE_LABELS[attendanceValue] : 'Offen';
+  const attendanceFull = event.attendance ? STUDIUM_ATTENDANCE_LABELS[event.attendance] : attendanceAutoLabel(event);
 
   return (
     <Pressable
@@ -52,52 +57,21 @@ export const EventRow = memo(function EventRow({
           <Text variant="subheadline" weight="700" numberOfLines={2} style={event.cancelled ? styles.struck : null}>
             {title}
           </Text>
-          {event.label ? (
-            <Text variant="footnote" color="textSecondary" numberOfLines={1}>
-              {event.summary}
-            </Text>
-          ) : null}
-          <Text variant="footnote" color="textSecondary" tabular>
+          <Text variant="footnote" color="textSecondary" numberOfLines={1} tabular>
             {eventDateLabel(event)}
           </Text>
         </View>
-      </View>
-
-      <Row style={{ paddingLeft: space.md + 2 }}>
-        <StatusChip status={event.status} />
-        {event.status === 'gap' || event.status === 'done' ? (
-          <Pressable
-            onPress={() => onSetDone(event, event.status === 'gap')}
-            disabled={busy}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={event.status === 'gap' ? `Als erledigt markieren: ${title}` : `Erledigt zurücknehmen: ${title}`}
-            style={({ pressed }) => [
-              styles.iconButton,
-              {
-                borderRadius: radius.pill,
-                backgroundColor: pressed ? colors.pillHover : colors.pill,
-                opacity: busy ? motion.disabledOpacity : 1,
-              },
-            ]}
-          >
-            <Icon name={event.status === 'gap' ? 'check' : 'restore'} size={12} color="text" weight="bold" />
-          </Pressable>
-        ) : null}
-        <View style={styles.spacer} />
-        {event.all_day ? (
-          <Text variant="footnote" color="textTertiary" accessibilityLabel="Ganztägige Termine haben keine Anwesenheit">
-            –
-          </Text>
-        ) : (
+        {/* attendance beside the title: an upcoming event needs no extra status line */}
+        {event.all_day ? null : (
           <Pressable
             onPress={() => onPickAttendance(event)}
             disabled={busy}
             hitSlop={6}
             accessibilityRole="button"
-            accessibilityLabel={`Anwesenheit ${title}: ${attendanceLabel}`}
+            accessibilityLabel={`Anwesenheit ${title}: ${attendanceFull}`}
             style={({ pressed }) => [
               styles.row,
+              styles.attendancePill,
               {
                 gap: 4,
                 height: 26,
@@ -114,12 +88,40 @@ export const EventRow = memo(function EventRow({
               </View>
             ) : null}
             <Text variant="caption1" weight="600" color={manual ? 'accent' : 'textSecondary'} numberOfLines={1}>
-              {attendanceLabel}
+              {attendanceShort}
             </Text>
             <Icon name="chevronDown" size={9} color="textTertiary" weight="semibold" />
           </Pressable>
         )}
-      </Row>
+      </View>
+
+      {/* "Bevorstehend" / "Einmaliger Termin" is the normal case and gets no line of its own */}
+      {QUIET_STATUSES.has(event.status) ? null : (
+        <View style={[styles.row, { paddingLeft: space.md + 2 }]}>
+          <View style={[styles.row, styles.statusGroup, { gap: space.xxs + 2 }]}>
+            <StatusChip status={event.status} style={styles.shrink} />
+            {event.status === 'gap' || event.status === 'done' ? (
+              <Pressable
+                onPress={() => onSetDone(event, event.status === 'gap')}
+                disabled={busy}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={event.status === 'gap' ? `Als erledigt markieren: ${title}` : `Erledigt zurücknehmen: ${title}`}
+                style={({ pressed }) => [
+                  styles.iconButton,
+                  {
+                    borderRadius: radius.pill,
+                    backgroundColor: pressed ? colors.pillHover : colors.pill,
+                    opacity: busy ? motion.disabledOpacity : 1,
+                  },
+                ]}
+              >
+                <Icon name={event.status === 'gap' ? 'check' : 'restore'} size={12} color="text" weight="bold" />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      )}
 
       {event.documents.length > 0 ? (
         <View style={{ paddingLeft: space.md + 2, gap: space.xxs }}>
@@ -149,8 +151,9 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1 },
   row: { flexDirection: 'row', alignItems: 'center' },
+  statusGroup: { flexShrink: 1, minWidth: 0 },
+  attendancePill: { flexShrink: 0 },
   dot: { paddingTop: 5 },
   struck: { textDecorationLine: 'line-through' },
   iconButton: { width: 26, height: 22, alignItems: 'center', justifyContent: 'center' },
-  spacer: { flex: 1 },
 });

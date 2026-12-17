@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { describeApiError } from '../../api/client';
-import { Button, Icon, SegmentedControl, StatusBadge, Text, useToast } from '../../components';
+import { ActionMenuButton, Button, Chip, Icon, StatusBadge, Text, useToast } from '../../components';
 import { dateActionLabel, eventDayKey, hasOtherNote } from '../../studium/candidates';
 import { automaticText, groupProblemsByModule, splitProblemItems, type StudiumProblemTab } from '../../studium/problemsUtils';
 import {
@@ -21,7 +21,7 @@ import { useStudiumGate } from './gate';
 import { createdLabel, describeDateResult, indexDecisionMessage } from './logic';
 import { openAssign, openDocument } from './navigation';
 import { loadSuggestions, type StudiumSuggestion } from './suggestions';
-import { Card, HintChip, InlineState, LinkText, Row, WrapButton } from './ui';
+import { Card, InlineState, LinkText, Row, WrapButton } from './ui';
 import { useAsyncData } from './useAsyncData';
 
 const EMPTY_ITEMS: StudiumProblemItem[] = [];
@@ -202,12 +202,29 @@ export function ProblemsTab() {
   ];
 
   const anyLoading = problems.loading || pending.loading || manual.loading || dismissed.loading;
+  const showDismissedToggle = level2 && (dismissedItems.length > 0 || showDismissed);
+  const showBulkRename = !viewingDismissed && outdatedTitles.length > 0;
 
   return (
     <View style={{ gap: space.md }}>
-      <View style={[styles.row, { gap: space.sm }]}>
-        <SegmentedControl options={tabOptions} value={tab} onChange={setTab} style={styles.flex} />
-        {anyLoading && problems.data ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
+      <View style={[styles.row, { gap: space.xs }]}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.flex}
+          contentContainerStyle={[styles.row, { gap: space.xs }]}
+        >
+          {tabOptions.map((option) => (
+            <Chip
+              key={option.value}
+              label={option.label}
+              selected={tab === option.value}
+              onPress={() => setTab(option.value)}
+            />
+          ))}
+        </ScrollView>
+        {/* always mounted (hidden when idle) so the tab strip does not shift on every reload */}
+        <ActivityIndicator size="small" color={colors.textSecondary} animating={anyLoading && Boolean(problems.data)} hidesWhenStopped />
       </View>
 
       {tab === 'hints' ? (
@@ -215,27 +232,29 @@ export function ProblemsTab() {
           <Text variant="footnote" color="textSecondary">
             Hinweise sind keine Fehler, die Zuordnung ist trotzdem gültig.
           </Text>
-          <Row>
-            {level2 && (dismissedItems.length > 0 || showDismissed) ? (
-              <Button
-                label={`Ausgeblendete (${dismissedItems.length})`}
-                icon={showDismissed ? 'eye' : 'eyeSlash'}
-                variant={showDismissed ? 'soft' : 'secondary'}
-                size="small"
-                onPress={() => setShowDismissed((v) => !v)}
-              />
-            ) : null}
-            {!viewingDismissed && outdatedTitles.length > 0 ? (
-              <Button
-                label={`Alle Titel anpassen (${outdatedTitles.length})`}
-                icon="edit"
-                variant="secondary"
-                size="small"
-                disabled={problems.loading}
-                onPress={() => void bulkRename.open(outdatedTitles)}
-              />
-            ) : null}
-          </Row>
+          {showDismissedToggle || showBulkRename ? (
+            <Row>
+              {showDismissedToggle ? (
+                <Button
+                  label={`Ausgeblendete (${dismissedItems.length})`}
+                  icon={showDismissed ? 'eye' : 'eyeSlash'}
+                  variant={showDismissed ? 'soft' : 'secondary'}
+                  size="small"
+                  onPress={() => setShowDismissed((v) => !v)}
+                />
+              ) : null}
+              {showBulkRename ? (
+                <Button
+                  label={`Alle Titel anpassen (${outdatedTitles.length})`}
+                  icon="edit"
+                  variant="secondary"
+                  size="small"
+                  disabled={problems.loading}
+                  onPress={() => void bulkRename.open(outdatedTitles)}
+                />
+              ) : null}
+            </Row>
+          ) : null}
         </View>
       ) : null}
 
@@ -293,11 +312,13 @@ export function ProblemsTab() {
             {manual.error ? <InlineState error={manual.error} onRetry={manual.reload} /> : null}
             {sameCount > 0 ? (
               <Button
-                label={`Alle zurücksetzen, bei denen automatisch dasselbe herauskommt (${sameCount})`}
+                label={`Identische zurücksetzen (${sameCount})`}
+                icon="restore"
                 variant="secondary"
                 size="small"
                 disabled={manual.loading}
                 onPress={() => void bulkReset.open()}
+                accessibilityLabel={`Identische zurücksetzen (${sameCount}): alle manuellen Zuordnungen zurücksetzen, bei denen automatisch dasselbe herauskommt`}
                 style={styles.start}
               />
             ) : null}
@@ -306,10 +327,22 @@ export function ProblemsTab() {
                 <GroupTitle title={group.title} count={group.items.length} />
                 {group.items.map((item) => (
                   <Card key={item.document.id}>
-                    <LinkText label={item.document.title} variant="headline" onPress={() => openDocument(item.document.id, docIds)} />
-                    <Text variant="footnote" color="textSecondary">
-                      {createdLabel(item.document.created)}
-                    </Text>
+                    <View style={[styles.row, styles.cardHeader, { gap: space.xs }]}>
+                      <View style={[styles.flex, { gap: 2 }]}>
+                        <LinkText label={item.document.title} variant="headline" onPress={() => openDocument(item.document.id, docIds)} />
+                        <Text variant="footnote" color="textSecondary">
+                          {createdLabel(item.document.created)}
+                        </Text>
+                      </View>
+                      <ActionMenuButton
+                        size={36}
+                        title={item.document.title}
+                        accessibilityLabel={`Weitere Aktionen für ${item.document.title}`}
+                        actions={[
+                          { label: 'Dokument öffnen', icon: 'document', onPress: () => openDocument(item.document.id, docIds) },
+                        ]}
+                      />
+                    </View>
                     <View style={{ gap: 2 }}>
                       <Text variant="subheadline">
                         <Text variant="subheadline" weight="600">
@@ -328,16 +361,14 @@ export function ProblemsTab() {
                       </Row>
                     </View>
                     {item.problem ? <Reason problem text={STUDIUM_PROBLEM_TEXTS[item.problem]} /> : null}
-                    <Row>
-                      <Button
-                        label="Zurück auf automatisch"
-                        size="small"
-                        loading={saving === item.document.id}
-                        disabled={saving !== null}
-                        onPress={() => void resetToAutomatic(item)}
-                      />
-                      <Button label="Dokument öffnen" size="small" variant="secondary" onPress={() => openDocument(item.document.id, docIds)} />
-                    </Row>
+                    <Button
+                      label="Zurück auf automatisch"
+                      size="small"
+                      loading={saving === item.document.id}
+                      disabled={saving !== null}
+                      onPress={() => void resetToAutomatic(item)}
+                      style={styles.start}
+                    />
                   </Card>
                 ))}
               </View>
@@ -377,25 +408,73 @@ export function ProblemsTab() {
                 const shownHints = viewingDismissed ? (item.dismissed_hints ?? []) : activeHints(item);
                 const busy = saving === item.document.id;
                 const offered = (suggestion?.events.length ?? 0) > 0;
+                const canRename = !viewingDismissed && activeHints(item).includes('title_number') && !!item.event;
+                const primaryIsRename = tab === 'hints' && canRename;
                 return (
                   <Card key={item.document.id}>
-                    <LinkText label={item.document.title} variant="headline" onPress={() => openDocument(item.document.id, docIds)} />
-                    <Text variant="footnote" color="textSecondary">
-                      {[
-                        item.document.correspondent_name,
-                        createdLabel(item.document.created),
-                        item.event ? `Termin: ${eventLongLabel(item.event)}` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                    {shownHints.length > 0 && !viewingDismissed ? (
-                      <Row gap={space.xxs + 2}>
-                        {shownHints.map((hint) => (
-                          <HintChip key={hint} hint={hint} />
-                        ))}
-                      </Row>
-                    ) : null}
+                    <View style={[styles.row, styles.cardHeader, { gap: space.xs }]}>
+                      <View style={[styles.flex, { gap: 2 }]}>
+                        <LinkText label={item.document.title} variant="headline" onPress={() => openDocument(item.document.id, docIds)} />
+                        <Text variant="footnote" color="textSecondary">
+                          {[
+                            item.document.correspondent_name,
+                            createdLabel(item.document.created),
+                            item.event ? eventLongLabel(item.event) : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </Text>
+                      </View>
+                      <ActionMenuButton
+                        size={36}
+                        title={item.document.title}
+                        accessibilityLabel={`Weitere Aktionen für ${item.document.title}`}
+                        actions={[
+                          canRename && !primaryIsRename
+                            ? {
+                                label: 'Titel anpassen',
+                                icon: 'edit',
+                                disabled: saving !== null,
+                                onPress: () => void renameToNumber(item),
+                              }
+                            : null,
+                          primaryIsRename
+                            ? {
+                                label: 'Termin zuordnen',
+                                icon: 'assign',
+                                disabled: saving !== null,
+                                onPress: () => openAssign(item.document.id),
+                              }
+                            : null,
+                          !viewingDismissed && item.problem
+                            ? {
+                                label: 'Ohne Termin lassen',
+                                icon: 'cancelled',
+                                disabled: saving !== null,
+                                onPress: () => void acknowledge(item),
+                              }
+                            : null,
+                          !viewingDismissed && tab === 'hints' && level2
+                            ? {
+                                label: 'Nicht mehr melden',
+                                icon: 'eyeSlash',
+                                disabled: saving !== null,
+                                onPress: () =>
+                                  void setDismissedHints(
+                                    item,
+                                    [...(item.dismissed_hints ?? []), ...activeHints(item)],
+                                    'Wird nicht mehr gemeldet.',
+                                  ),
+                              }
+                            : null,
+                          {
+                            label: 'Dokument öffnen',
+                            icon: 'document',
+                            onPress: () => openDocument(item.document.id, docIds),
+                          },
+                        ]}
+                      />
+                    </View>
                     <View style={{ gap: space.xxs }}>
                       {item.problem && !viewingDismissed ? <Reason problem text={STUDIUM_PROBLEM_TEXTS[item.problem]} /> : null}
                       {shownHints.map((hint) => (
@@ -449,65 +528,42 @@ export function ProblemsTab() {
                       </Row>
                     ) : null}
 
-                    <Row>
-                      {viewingDismissed ? (
-                        <Button
-                          label="Wieder melden"
-                          size="small"
-                          variant="secondary"
-                          loading={busy}
-                          disabled={saving !== null}
-                          onPress={() => void setDismissedHints(item, [], 'Wird wieder gemeldet.')}
-                        />
-                      ) : (
-                        <>
-                          {activeHints(item).includes('title_number') && item.event ? (
-                            <Button
-                              label="Titel anpassen"
-                              size="small"
-                              variant="secondary"
-                              loading={busy}
-                              disabled={saving !== null}
-                              onPress={() => void renameToNumber(item)}
-                              accessibilityLabel="Titel anpassen: Nummer im Titel an den Termin anpassen"
-                            />
-                          ) : null}
-                          {item.problem ? (
-                            <Button
-                              label="Ohne Termin lassen"
-                              size="small"
-                              variant="secondary"
-                              disabled={saving !== null}
-                              onPress={() => void acknowledge(item)}
-                              accessibilityLabel="Ohne Termin lassen: Dokument bleibt ohne Termin, das Problem verschwindet"
-                            />
-                          ) : null}
-                          <Button
-                            label={item.problem === 'no_event' || item.problem === 'ambiguous' ? 'Termin wählen …' : 'Termin zuordnen'}
-                            size="small"
-                            variant={(item.problem === 'no_event' || item.problem === 'ambiguous') && offered ? 'secondary' : 'primary'}
-                            disabled={saving !== null}
-                            onPress={() => openAssign(item.document.id)}
-                          />
-                          {tab === 'hints' && level2 ? (
-                            <Button
-                              label="Nicht mehr melden"
-                              size="small"
-                              variant="plain"
-                              disabled={saving !== null}
-                              onPress={() =>
-                                void setDismissedHints(
-                                  item,
-                                  [...(item.dismissed_hints ?? []), ...activeHints(item)],
-                                  'Wird nicht mehr gemeldet.',
-                                )
-                              }
-                            />
-                          ) : null}
-                        </>
-                      )}
-                      <Button label="Dokument öffnen" size="small" variant="plain" onPress={() => openDocument(item.document.id, docIds)} />
-                    </Row>
+                    {viewingDismissed ? (
+                      <Button
+                        label="Wieder melden"
+                        size="small"
+                        variant="secondary"
+                        loading={busy}
+                        disabled={saving !== null}
+                        onPress={() => void setDismissedHints(item, [], 'Wird wieder gemeldet.')}
+                        style={styles.start}
+                      />
+                    ) : primaryIsRename ? (
+                      <Button
+                        label="Titel anpassen"
+                        size="small"
+                        variant="primary"
+                        loading={busy}
+                        disabled={saving !== null}
+                        onPress={() => void renameToNumber(item)}
+                        accessibilityLabel="Titel anpassen: Nummer im Titel an den Termin anpassen"
+                        style={styles.start}
+                      />
+                    ) : (
+                      <Button
+                        label={item.problem === 'no_event' || item.problem === 'ambiguous' ? 'Termin wählen …' : 'Termin zuordnen'}
+                        size="small"
+                        variant={
+                          tab === 'hints' || ((item.problem === 'no_event' || item.problem === 'ambiguous') && offered)
+                            ? 'secondary'
+                            : 'primary'
+                        }
+                        loading={busy}
+                        disabled={saving !== null}
+                        onPress={() => openAssign(item.document.id)}
+                        style={styles.start}
+                      />
+                    )}
                   </Card>
                 );
               })}
@@ -552,6 +608,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1 },
   row: { flexDirection: 'row', alignItems: 'center' },
+  cardHeader: { alignItems: 'flex-start' },
   start: { alignSelf: 'flex-start' },
   reasonIcon: { paddingTop: 2 },
 });

@@ -29,7 +29,7 @@ export function GapDocumentsSection({ event }: { event: StudiumEvent }) {
   const toast = useToast();
   const { invalidate } = useAppActions();
   const revision = useRevision('studium');
-  const { space } = useTheme();
+  const { colors, space } = useTheme();
   const [showAll, setShowAll] = useState(false);
   const [saving, setSaving] = useState<number | null>(null);
   const day = eventDayKey(event);
@@ -99,27 +99,42 @@ export function GapDocumentsSection({ event }: { event: StudiumEvent }) {
   };
 
   return (
-    <View style={{ gap: space.sm }}>
-      <Text variant="headline">Passende Dokumente</Text>
+    <View style={{ gap: space.xs }}>
+      <Text variant="subheadline" weight="600">
+        Passende Dokumente
+      </Text>
       {!data ? (
         <InlineState loading={loading} error={error} message="Suche Dokumente …" onRetry={reload} />
       ) : entries.length === 0 ? (
-        <Text variant="subheadline" color="textSecondary">
+        <Text variant="footnote" color="textSecondary">
           Kein Dokument ohne Termin in den 3 Tagen davor und danach.
         </Text>
       ) : (
         <>
-          {visible.map((entry) => (
-            <View key={entry.document.id} style={[styles.entry, { gap: space.xs, paddingVertical: space.xs }]}>
-              <LinkText label={entry.document.title} onPress={() => openDocument(entry.document.id, ids)} />
-              <Text variant="footnote" color="textSecondary">
-                {createdLabel(entry.document.created)}
-                {entry.keptWithoutEvent ? ' · Ohne Termin' : ''}
-              </Text>
+          {visible.map((entry, index) => (
+            <View
+              key={entry.document.id}
+              style={[
+                styles.entry,
+                {
+                  gap: space.xs,
+                  paddingTop: index > 0 ? space.xs : 0,
+                  borderTopWidth: index > 0 ? StyleSheet.hairlineWidth : 0,
+                  borderTopColor: colors.separator,
+                },
+              ]}
+            >
+              <View style={{ gap: 2 }}>
+                <LinkText label={entry.document.title} onPress={() => openDocument(entry.document.id, ids)} />
+                <Text variant="footnote" color="textSecondary">
+                  {createdLabel(entry.document.created)}
+                  {entry.keptWithoutEvent ? ' · Ohne Termin' : ''}
+                </Text>
+              </View>
               <View style={[styles.actions, { gap: space.xs }]}>
                 {entry.canSetDate ? (
                   <Button
-                    label="Datum auf diesen Termin setzen"
+                    label="Auf Termindatum setzen"
                     size="small"
                     onPress={() => void setDate(entry)}
                     loading={saving === entry.document.id}

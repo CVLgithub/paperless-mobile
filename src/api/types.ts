@@ -367,6 +367,8 @@ export interface FilterRule {
 
 export interface SavedView extends ObjectWithPermissions {
   name: string;
+  /** Bootstrap icon name (`SAVED_VIEW_ICONS`), missing on older servers */
+  icon?: string | null;
   show_on_dashboard: boolean;
   show_in_sidebar: boolean;
   sort_field?: string | null;

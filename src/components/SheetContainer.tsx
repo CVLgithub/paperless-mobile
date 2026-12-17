@@ -2,6 +2,7 @@ import React, { type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
+import { OnGlassProvider } from './GlassBackdrop';
 
 export interface SheetContainerProps {
   /** usually a `SheetHeader` */
@@ -16,8 +17,15 @@ export interface SheetContainerProps {
 
 /**
  * Layout of a sheet route (see `sheetScreenOptions`): header, scrolling
- * content, optional pinned footer. Keeps at most two direct subviews, as
- * react-native-screens form sheets expect.
+ * content, optional pinned footer.
+ *
+ * The root view must not be flattened. react-native-screens looks for a
+ * scroll view among the direct native subviews of an iOS form sheet and, if
+ * it is not the first or second one, stretches it to the whole sheet at
+ * (0, 0). Without a native root, flattening makes the header and every
+ * scroll view in the content (e.g. a horizontal chip row) such direct
+ * subviews, so the first one ended up on top of the header. The sheets use
+ * fixed detents, so the layout below already gets the sheet's real size.
  */
 export function SheetContainer({ header, children, scroll = true, footer, contentStyle }: SheetContainerProps) {
   const { space } = useTheme();
@@ -39,14 +47,17 @@ export function SheetContainer({ header, children, scroll = true, footer, conten
     <View style={[styles.flex, { paddingHorizontal: space.md }, contentStyle]}>{children}</View>
   );
 
+  // the sheet is glass itself: lists inside stay solid (no glass on glass)
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={{ paddingTop: padTop, paddingHorizontal: space.md }}>{header}</View>
-      <View style={styles.flex}>
-        {body}
-        {footer ? <View style={{ paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: bottom }}>{footer}</View> : null}
-      </View>
-    </KeyboardAvoidingView>
+    <OnGlassProvider value>
+      <KeyboardAvoidingView collapsable={false} style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={{ paddingTop: padTop, paddingHorizontal: space.md }}>{header}</View>
+        <View style={styles.flex}>
+          {body}
+          {footer ? <View style={{ paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: bottom }}>{footer}</View> : null}
+        </View>
+      </KeyboardAvoidingView>
+    </OnGlassProvider>
   );
 }
 

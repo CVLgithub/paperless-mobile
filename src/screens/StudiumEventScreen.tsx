@@ -1,11 +1,13 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { describeApiError } from '../api/client';
 import {
+  ActionMenuButton,
   Button,
   GlassCircleButton,
   Icon,
+  InsetList,
   SheetContainer,
   StatusBadge,
   Text,
@@ -16,16 +18,16 @@ import { ServerLevelBanner } from '../features/studium/gate';
 import { GapDocumentsSection } from '../features/studium/GapDocumentsSection';
 import { ATTENDANCE_OPTIONS, effectiveAttendanceLabel } from '../features/studium/logic';
 import { numberParam, openDocument, openSeriesEvents, openStudiumSettings } from '../features/studium/navigation';
-import { Card, ColorDot, DocTypeChip, HintChip, InfoLine, InlineState, LinkText, Row, StatusChip } from '../features/studium/ui';
+import { Card, ColorDot, DocTypeChip, HintChip, InfoLine, InlineState, Row, StatusChip } from '../features/studium/ui';
 import { useAsyncData } from '../features/studium/useAsyncData';
-import { selection } from '../lib/haptics';
+import { impactLight, selection } from '../lib/haptics';
 import { STUDIUM_ATTENDANCE_LABELS, type StudiumAttendance, type StudiumEvent, type StudiumEventPatch } from '../studium/types';
 import { activeHints, attendanceIcon, eventDate, eventTitle, formatTimeRange, formatWeekdayDate, seriesColor } from '../studium/utils';
 import { useAppActions, useRevision } from '../state/AppStateContext';
 import { useApi } from '../state/AuthContext';
 import { useTheme } from '../theme';
 
-/** Details of an event: documents, gap actions, attendance, "Ausgefallen". */
+/** Details of an event: documents, gap actions, attendance, overflow admin menu. */
 export function StudiumEventScreen() {
   return (
     <ToastProvider inSheet>
@@ -77,7 +79,7 @@ function EventSheet() {
   const color = event ? seriesColor(event.series) : colors.neutralSeries;
 
   const header = (
-    <View style={[styles.row, { gap: space.sm, minHeight: space.hit, marginBottom: space.md }]}>
+    <View style={[styles.row, { gap: space.xs, minHeight: space.hit, marginBottom: space.md }]}>
       <View style={styles.headerDot}>
         <ColorDot color={color} size={14} />
       </View>
@@ -97,8 +99,37 @@ function EventSheet() {
           </Text>
         ) : null}
       </View>
-      {loading && event ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
-      <GlassCircleButton icon="close" onPress={close} accessibilityLabel="Schließen" />
+      <ActivityIndicator size="small" color={colors.textSecondary} animating={loading && Boolean(event)} hidesWhenStopped />
+      {event ? (
+        <ActionMenuButton
+          size={36}
+          title={title}
+          accessibilityLabel="Weitere Aktionen"
+          actions={[
+            {
+              label: event.cancelled ? 'Ausgefallen zurücknehmen' : 'Als ausgefallen markieren',
+              icon: 'cancelled',
+              disabled: saving,
+              onPress: () => void patch({ cancelled: !event.cancelled }),
+            },
+            event.series
+              ? {
+                  label: 'Alle Termine der Veranstaltung',
+                  icon: 'list',
+                  onPress: () => openSeriesEvents(event.series!.id),
+                }
+              : null,
+            event.series
+              ? {
+                  label: 'Veranstaltung bearbeiten',
+                  icon: 'settings',
+                  onPress: () => openStudiumSettings(event.series!.id),
+                }
+              : null,
+          ]}
+        />
+      ) : null}
+      <GlassCircleButton icon="close" size={36} onPress={close} accessibilityLabel="Schließen" />
     </View>
   );
 
@@ -113,81 +144,129 @@ function EventSheet() {
   const docIds = event.documents.map((d) => d.id);
 
   return (
-    <SheetContainer header={header}>
+    <SheetContainer header={header} contentStyle={{ gap: space.md }}>
       <ServerLevelBanner />
       {error ? <InlineState error={error} onRetry={reload} /> : null}
 
-      <Row>
-        <StatusChip status={event.status} />
-        {event.frozen ? <StatusBadge label="eingefroren" icon="lock" /> : null}
-        {event.index_pending ? <StatusBadge label="Nachgetragener Termin" tone="accent" /> : null}
-      </Row>
-
-      <Card>
+      <Card style={{ gap: space.xs }}>
+        <Row>
+          <StatusChip status={event.status} />
+          {event.frozen ? <StatusBadge label="eingefroren" icon="lock" /> : null}
+          {event.index_pending ? <StatusBadge label="Nachgetragener Termin" tone="accent" /> : null}
+        </Row>
+        <View style={[styles.divider, { backgroundColor: colors.separator, marginVertical: space.xxs }]} />
         <InfoLine label="Wann" value={`${formatWeekdayDate(eventDate(event))}, ${formatTimeRange(event)}`} />
         {event.location ? <InfoLine label="Ort" value={event.location} /> : null}
         {event.number !== null ? <InfoLine label="Nummer" value={String(event.number)} /> : null}
       </Card>
 
-      <View style={{ gap: space.sm }}>
+      <View style={{ gap: space.xs }}>
         <Text variant="headline">Dokumente</Text>
-        {event.documents.length === 0 ? (
-          <Text variant="subheadline" color="textSecondary">
-            Keine Dokumente zugeordnet.
-          </Text>
-        ) : (
-          <Card style={{ gap: space.md }}>
-            {event.documents.map((doc) => (
-              <View key={doc.id} style={{ gap: space.xxs + 2 }}>
-                <LinkText label={doc.title} icon="document" onPress={() => openDocument(doc.id, docIds)} />
-                <Row gap={space.xxs + 2}>
-                  <DocTypeChip typeId={doc.document_type} isNote={doc.is_note} />
-                  {doc.part ? <StatusBadge label={`Teil ${doc.part}`} /> : null}
-                  {activeHints(doc).map((hint) => (
-                    <HintChip key={hint} hint={hint} />
-                  ))}
-                </Row>
-              </View>
+        {event.documents.length > 0 ? (
+          <InsetList>
+            {event.documents.map((doc, index) => (
+              <Pressable
+                key={doc.id}
+                onPress={() => {
+                  impactLight();
+                  openDocument(doc.id, docIds);
+                }}
+                accessibilityRole="link"
+                accessibilityLabel={`Dokument ${doc.title}`}
+                style={({ pressed }) => [
+                  styles.row,
+                  {
+                    minHeight: 48,
+                    paddingHorizontal: space.md,
+                    paddingVertical: space.xs + 2,
+                    gap: space.sm,
+                    backgroundColor: pressed ? colors.surfaceHover : colors.transparent,
+                    borderTopWidth: index > 0 ? StyleSheet.hairlineWidth : 0,
+                    borderTopColor: colors.separator,
+                  },
+                ]}
+              >
+                <Icon name="document" size={17} color="accent" />
+                <View style={[styles.flex, { gap: space.xxs }]}>
+                  <Text variant="subheadline" weight="600" numberOfLines={2}>
+                    {doc.title}
+                  </Text>
+                  <Row gap={space.xxs + 2}>
+                    <DocTypeChip typeId={doc.document_type} isNote={doc.is_note} />
+                    {doc.part ? <StatusBadge label={`Teil ${doc.part}`} /> : null}
+                    {activeHints(doc).map((hint) => (
+                      <HintChip key={hint} hint={hint} />
+                    ))}
+                  </Row>
+                </View>
+                <Icon name="chevronRight" size={13} color="textTertiary" weight="semibold" />
+              </Pressable>
             ))}
+          </InsetList>
+        ) : event.status !== 'gap' && event.status !== 'done' ? (
+          <Text variant="subheadline" color="textSecondary">
+            {event.status === 'optional' ? 'Diese Veranstaltung erfordert kein Dokument.' : 'Keine Dokumente zugeordnet.'}
+          </Text>
+        ) : null}
+
+        {event.status === 'gap' ? (
+          <Card style={{ gap: space.sm }}>
+            {event.series ? (
+              <>
+                <GapDocumentsSection key={event.id} event={event} />
+                <View style={[styles.divider, { backgroundColor: colors.separator }]} />
+              </>
+            ) : (
+              <Text variant="footnote" color="textSecondary">
+                Zu diesem Termin gibt es keine Mitschrift.
+              </Text>
+            )}
+            <Button
+              label="Als erledigt markieren"
+              icon="checkCircle"
+              variant="secondary"
+              disabled={saving}
+              onPress={() => void patch({ done: true })}
+            />
           </Card>
-        )}
+        ) : event.status === 'done' ? (
+          <Card style={{ gap: space.xs }}>
+            <Text variant="footnote" color="textSecondary">
+              Erledigt – für diesen Termin ist kein Dokument nötig.
+            </Text>
+            <Button
+              label="Erledigt zurücknehmen"
+              icon="restore"
+              variant="secondary"
+              size="small"
+              disabled={saving}
+              onPress={() => void patch({ done: false })}
+              style={styles.start}
+            />
+          </Card>
+        ) : null}
       </View>
 
-      {event.status === 'gap' && event.series ? (
-        <Card>
-          <GapDocumentsSection key={event.id} event={event} />
-        </Card>
-      ) : null}
-
-      {event.status === 'gap' ? (
-        <Card>
-          <Text variant="subheadline" color="textSecondary">
-            Zu diesem Termin gibt es keine Mitschrift.
-          </Text>
-          <Button label="Als erledigt markieren" icon="checkCircle" variant="secondary" disabled={saving} onPress={() => void patch({ done: true })} />
-        </Card>
-      ) : event.status === 'done' ? (
-        <Card>
-          <Text variant="subheadline" color="textSecondary">
-            Erledigt – für diesen Termin ist kein Dokument nötig.
-          </Text>
-          <Button label="Erledigt zurücknehmen" icon="restore" variant="secondary" disabled={saving} onPress={() => void patch({ done: false })} />
-        </Card>
-      ) : event.status === 'optional' ? (
-        <Card>
-          <Text variant="subheadline" color="textSecondary">
-            Diese Veranstaltung erfordert kein Dokument.
-          </Text>
-        </Card>
-      ) : null}
-
       {!event.all_day ? (
-        <View style={{ gap: space.sm }}>
-          <Text variant="headline">Anwesenheit</Text>
-          <Text variant="subheadline" color="textSecondary">
+        <View style={{ gap: space.xs }}>
+          <View style={[styles.row, { gap: space.xs }]}>
+            <Text variant="headline" style={styles.flex}>
+              Anwesenheit
+            </Text>
+            {event.attendance !== null ? (
+              <Button
+                label="Zurücksetzen"
+                variant="plain"
+                size="small"
+                disabled={saving}
+                onPress={() => void patch({ attendance: null })}
+              />
+            ) : null}
+          </View>
+          <Text variant="footnote" color="textSecondary">
             {effectiveAttendanceLabel(event)}
           </Text>
-          <View style={[styles.grid, { gap: space.xs }]}>
+          <View style={[styles.grid, { gap: space.xs, marginTop: space.xxs }]}>
             {ATTENDANCE_OPTIONS.map((option) => (
               <AttendanceButton
                 key={option}
@@ -198,45 +277,7 @@ function EventSheet() {
               />
             ))}
           </View>
-          <Button
-            label="Zurücksetzen"
-            variant="plain"
-            size="small"
-            disabled={saving || event.attendance === null}
-            onPress={() => void patch({ attendance: null })}
-            style={styles.start}
-          />
         </View>
-      ) : null}
-
-      <Card>
-        <View style={[styles.row, { gap: space.sm }]}>
-          <View style={styles.flex}>
-            <Text variant="body" weight="600">
-              Ausgefallen
-            </Text>
-            <Text variant="footnote" color="textSecondary">
-              Markierung für Kalender und Anwesenheit, die Nummer bleibt erhalten.
-            </Text>
-          </View>
-          <Switch
-            value={event.cancelled}
-            disabled={saving}
-            onValueChange={() => {
-              selection();
-              void patch({ cancelled: !event.cancelled });
-            }}
-            trackColor={{ true: colors.accent, false: colors.subtle }}
-            accessibilityLabel="Ausgefallen"
-          />
-        </View>
-      </Card>
-
-      {event.series ? (
-        <Card style={{ gap: space.md }}>
-          <LinkText label="Veranstaltung bearbeiten" icon="settings" onPress={() => openStudiumSettings(event.series!.id)} />
-          <LinkText label="Alle Termine der Veranstaltung" icon="list" onPress={() => openSeriesEvents(event.series!.id)} />
-        </Card>
       ) : null}
     </SheetContainer>
   );
@@ -289,6 +330,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   row: { flexDirection: 'row', alignItems: 'center' },
   headerDot: { width: 20, alignItems: 'center' },
+  divider: { height: StyleSheet.hairlineWidth },
   struck: { textDecorationLine: 'line-through', opacity: 0.7 },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   attButton: { flexDirection: 'row', alignItems: 'center', minHeight: 44, flexGrow: 1, flexBasis: '45%' },

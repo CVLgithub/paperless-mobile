@@ -75,10 +75,7 @@ export function StudiumScreen() {
       header={{
         title: 'Studium',
         trailing: (
-          <>
-            <GlassCircleButton icon="settings" onPress={() => openStudiumSettings()} accessibilityLabel="Veranstaltungen & Kalender" />
-            <GlassCircleButton icon="refresh" onPress={refresh} accessibilityLabel="Aktualisieren" />
-          </>
+          <GlassCircleButton icon="settings" onPress={() => openStudiumSettings()} accessibilityLabel="Veranstaltungen & Kalender" />
         ),
       }}
       refreshing={refreshing}

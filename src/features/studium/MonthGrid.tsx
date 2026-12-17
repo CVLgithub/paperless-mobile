@@ -4,20 +4,16 @@ import { Icon, Text } from '../../components';
 import { WEEKDAYS_SHORT } from '../../studium/utils';
 import { useTheme } from '../../theme';
 import { MONTH_MAX_CHIPS, type MonthCell } from './calendarModel';
-import { useTileColors } from './EventTileParts';
 import { EventChip } from './WeekGrid';
-import type { StudiumEvent } from '../../studium/types';
 
 /**
- * Month view (Monday first, neighbouring days dimmed). Wide enough cells show
- * event chips, narrow phones coloured bars; the day, `+N` and the document
- * badge open the week of that day.
+ * Month grid of wide screens (Monday first, neighbouring days dimmed) with
+ * event chips; the day, `+N` and the document badge open the week of that
+ * day. Phones in portrait use `CompactMonth` instead.
  */
 export const MonthGrid = memo(function MonthGrid({ weeks, width, onOpenDay }: { weeks: MonthCell[][]; width: number; onOpenDay: (date: Date) => void }) {
   const { colors, space, radius } = useTheme();
   const colWidth = width / 7;
-  const compact = colWidth < 64;
-  const maxChips = compact ? 5 : MONTH_MAX_CHIPS;
 
   return (
     <View style={{ width }}>
@@ -33,12 +29,24 @@ export const MonthGrid = memo(function MonthGrid({ weeks, width, onOpenDay }: { 
       {weeks.map((week) => (
         <View key={week[0].key} style={[styles.row, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator }]}>
           {week.map((cell) => {
-            const extra = cell.events.length - maxChips;
+            const extra = cell.events.length - MONTH_MAX_CHIPS;
             const label = `${cell.date.getDate()}.${cell.date.getMonth() + 1}., ${cell.events.length} Termine${
               cell.documents.length ? `, ${cell.documents.length} Dokumente ohne Termin` : ''
             }. Woche öffnen`;
-            const content = (
-              <>
+            return (
+              <View
+                key={cell.key}
+                style={[
+                  styles.cell,
+                  {
+                    width: colWidth,
+                    minHeight: 104,
+                    opacity: cell.inMonth ? 1 : 0.45,
+                    borderLeftWidth: StyleSheet.hairlineWidth,
+                    borderLeftColor: colors.separator,
+                  },
+                ]}
+              >
                 <Pressable
                   onPress={() => onOpenDay(cell.date)}
                   hitSlop={4}
@@ -53,10 +61,10 @@ export const MonthGrid = memo(function MonthGrid({ weeks, width, onOpenDay }: { 
                     {cell.date.getDate()}
                   </Text>
                 </Pressable>
-                <View style={[styles.events, { gap: compact ? 2 : 2 }]}>
-                  {cell.events.slice(0, maxChips).map((event) =>
-                    compact ? <EventBar key={event.id} event={event} /> : <EventChip key={event.id} event={event} />,
-                  )}
+                <View style={styles.events}>
+                  {cell.events.slice(0, MONTH_MAX_CHIPS).map((event) => (
+                    <EventChip key={event.id} event={event} />
+                  ))}
                 </View>
                 <View style={[styles.footer, { gap: 3 }]}>
                   {extra > 0 ? (
@@ -81,26 +89,6 @@ export const MonthGrid = memo(function MonthGrid({ weeks, width, onOpenDay }: { 
                     </Pressable>
                   ) : null}
                 </View>
-              </>
-            );
-            const cellStyle = [
-              styles.cell,
-              {
-                width: colWidth,
-                minHeight: compact ? 74 : 104,
-                opacity: cell.inMonth ? 1 : 0.45,
-                borderLeftWidth: StyleSheet.hairlineWidth,
-                borderLeftColor: colors.separator,
-              },
-            ];
-            // narrow phones: bars are too small to hit, the whole cell opens the week
-            return compact ? (
-              <Pressable key={cell.key} onPress={() => onOpenDay(cell.date)} accessibilityLabel={label} style={cellStyle}>
-                {content}
-              </Pressable>
-            ) : (
-              <View key={cell.key} style={cellStyle}>
-                {content}
               </View>
             );
           })}
@@ -110,28 +98,12 @@ export const MonthGrid = memo(function MonthGrid({ weeks, width, onOpenDay }: { 
   );
 });
 
-const EventBar = memo(function EventBar({ event }: { event: StudiumEvent }) {
-  const tile = useTileColors(event);
-  return (
-    <View
-      style={{
-        height: 5,
-        borderRadius: 2.5,
-        backgroundColor: tile.dashed ? tile.border : tile.stripe,
-        opacity: tile.opacity,
-        borderWidth: event.status === 'gap' ? 1 : 0,
-        borderColor: tile.border,
-      }}
-    />
-  );
-});
-
 const styles = StyleSheet.create({
   row: { flexDirection: 'row' },
   head: { alignItems: 'center' },
   cell: { padding: 2, gap: 2 },
   dateBadge: { alignSelf: 'flex-start', minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  events: {},
+  events: { gap: 2 },
   footer: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
   docs: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 4, height: 16 },
   small: { fontSize: 10 },

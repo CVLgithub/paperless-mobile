@@ -63,6 +63,35 @@ describe('payloadFromForm', () => {
       body: { name: 'Neu', sort_field: 'added', sort_reverse: false },
     });
   });
+
+  it('sends the icon of a new saved view and only a changed icon of an existing one', () => {
+    const created = { ...formFromItem('saved_views', null, color), name: 'Uni', icon: 'journals' };
+    expect(payloadFromForm('saved_views', created, null)).toEqual({
+      ok: true,
+      body: { name: 'Uni', sort_field: 'created', sort_reverse: true, icon: 'journals', filter_rules: [] },
+    });
+
+    const item: SavedView = {
+      id: 4,
+      name: 'Heute',
+      icon: 'clock-history',
+      show_on_dashboard: true,
+      show_in_sidebar: true,
+      sort_field: 'added',
+      sort_reverse: true,
+      filter_rules: [],
+    };
+    const form = formFromItem('saved_views', item, color);
+    expect(form.icon).toBe('clock-history');
+    expect(payloadFromForm('saved_views', form, item)).toEqual({
+      ok: true,
+      body: { name: 'Heute', sort_field: 'added', sort_reverse: true },
+    });
+    expect(payloadFromForm('saved_views', { ...form, icon: 'calendar' }, item)).toEqual({
+      ok: true,
+      body: { name: 'Heute', sort_field: 'added', sort_reverse: true, icon: 'calendar' },
+    });
+  });
 });
 
 describe('documentFilterParams', () => {

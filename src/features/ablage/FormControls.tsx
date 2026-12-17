@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Switch, View } from 'react-native';
 import { GlassCircleButton, Icon, InsetList, ListRow } from '../../components';
 import { selection } from '../../lib/haptics';
-import { MODULE_COLOR_PALETTE, contrastTextForBg, useTheme } from '../../theme';
+import { MODULE_COLOR_PALETTE, SAVED_VIEW_ICONS, contrastTextForBg, isSavedViewIcon, savedViewIconName, useTheme } from '../../theme';
 import type { Option } from './taxonomyLogic';
 
 export function BackButton({ onPress }: { onPress: () => void }) {
@@ -130,8 +130,55 @@ export function ColorSwatches({ value, onChange, disabled = false }: ColorSwatch
   );
 }
 
+export interface SavedViewIconPickerProps {
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}
+
+/** Grid of the saved view icons of the web UI; an icon this app doesn't know stays selectable. */
+export function SavedViewIconPicker({ value, onChange, disabled = false }: SavedViewIconPickerProps) {
+  const { colors, space, radius, layout } = useTheme();
+  const [initial] = useState(value);
+  const options = isSavedViewIcon(initial) ? SAVED_VIEW_ICONS : [{ id: initial, label: 'Bisheriges Symbol' }, ...SAVED_VIEW_ICONS];
+  return (
+    <View style={[styles.wrap, { gap: space.xs }]} accessibilityRole="radiogroup">
+      {options.map((option) => {
+        const active = option.id === value;
+        return (
+          <Pressable
+            key={option.id}
+            disabled={disabled}
+            onPress={() => {
+              selection();
+              onChange(option.id);
+            }}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: active, disabled }}
+            accessibilityLabel={option.label}
+            style={[
+              styles.iconCell,
+              {
+                width: space.hit,
+                height: space.hit,
+                borderRadius: radius.md,
+                backgroundColor: active ? colors.accent : colors.surface,
+                borderColor: active ? colors.accent : colors.borderMedium,
+                opacity: disabled ? 0.5 : 1,
+              },
+            ]}
+          >
+            <Icon name={savedViewIconName(option.id)} size={layout.listIconGlyph + 2} color={active ? 'onAccent' : 'text'} />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap' },
+  iconCell: { alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
   swatch: { borderWidth: 2, padding: 3 },
   fill: { flex: 1, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
 });

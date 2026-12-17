@@ -39,12 +39,26 @@ export function HintChip({ hint }: { hint: StudiumHint }) {
   return <StatusBadge label={STUDIUM_HINT_SHORT[hint]} tone="warn" icon="warning" />;
 }
 
-/** Document type of an assigned document; accent when it counts as the note. */
+/** Document type of an assigned document; accent + check icon when it counts as the note. */
 export function DocTypeChip({ typeId, isNote }: { typeId: number | null; isNote: boolean }) {
   const { documentTypeById } = useTaxonomy();
+  const { colors, radius, space } = useTheme();
   if (typeId === null) return null;
   const name = documentTypeById(typeId)?.name ?? '…';
-  return <StatusBadge label={isNote ? `${name} · zählt als Mitschrift` : name} tone={isNote ? 'accent' : 'neutral'} />;
+  const bg = isNote ? colors.accentSoft : colors.pill;
+  const fg = isNote ? colors.accent : colors.textSecondary;
+  return (
+    <View
+      accessible
+      accessibilityLabel={isNote ? `${name}, zählt als Mitschrift` : name}
+      style={[styles.docTypeChip, { backgroundColor: bg, borderRadius: radius.pill, paddingHorizontal: space.xs }]}
+    >
+      {isNote ? <Icon name="check" size={10} rawColor={fg} weight="bold" /> : null}
+      <Text variant="caption2" rawColor={fg} weight="600" numberOfLines={1} style={styles.shrink}>
+        {name}
+      </Text>
+    </View>
+  );
 }
 
 export function ColorDot({ color, size = 10 }: { color: string; size?: number }) {
@@ -642,4 +656,5 @@ const styles = StyleSheet.create({
   scrim: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   cardWrap: { width: '100%', maxWidth: 420, maxHeight: '85%' },
   modalBody: { flexGrow: 0 },
+  docTypeChip: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', height: 20, gap: 3, maxWidth: '100%' },
 });

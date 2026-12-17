@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Alert, BackHandler, StatusBar, StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, GlassCircleButton, GlassGroup, SegmentedControl, Text, useScreenGutter, useToast } from '../components';
+import { DropdownButton, EmptyState, GlassCircleButton, GlassGroup, Text, useScreenGutter, useToast } from '../components';
 import { describeApiError } from '../api/client';
 import type { PaperlessDocument } from '../api/types';
 import { parseIdList, parseIdParam } from '../features/documents/filterState';
@@ -24,11 +24,14 @@ type DetailTab = 'preview' | 'inspector' | 'versions' | 'notes' | 'ocr';
 
 const TABS: readonly { value: DetailTab; label: string }[] = [
   { value: 'preview', label: 'Vorschau' },
-  { value: 'inspector', label: 'Inspektor' },
+  { value: 'inspector', label: 'Details' },
   { value: 'versions', label: 'Versionen' },
   { value: 'notes', label: 'Notizen' },
   { value: 'ocr', label: 'Text' },
 ];
+
+/** the header's view button keeps the width of the longest tab name */
+const TAB_LABELS = TABS.map((t) => t.label);
 
 const DOC_DETAIL_STALE_MS = 30_000;
 const ADJACENT_PREFETCH_DELAY_MS = 350;
@@ -91,6 +94,12 @@ function DocumentDetail({ id, params }: { id: number; params: DetailParams }) {
     error: null,
   }));
   const [sharing, setSharing] = useState(false);
+  // preview shows the original instead of the archive PDF; "Teilen" shares the same file
+  const [original, setOriginal] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  // reported by the preview: file loaded and shown without error
+  const [canFullscreen, setCanFullscreen] = useState(false);
+  const navigation = useNavigation();
   const [inspectorVisited, setInspectorVisited] = useState(tab === 'inspector');
   if (tab === 'inspector' && !inspectorVisited) setInspectorVisited(true);
 
@@ -117,6 +126,8 @@ function DocumentDetail({ id, params }: { id: number; params: DetailParams }) {
   }, [paperless, id, documentsRevision, versionsRevision, nonce, scope, cacheKey]);
 
   const doc = state.doc;
+  // only the preview has a full-screen mode; header and tabs are hidden meanwhile
+  const fullscreenActive = fullscreen && tab === 'preview' && doc !== null;
   const docIds = parseIdList(params.docIds);
   const index = docIds.indexOf(id);
   const prevId = index > 0 ? docIds[index - 1] : null;
@@ -163,12 +174,27 @@ function DocumentDetail({ id, params }: { id: number; params: DetailParams }) {
     };
   }, [doc, scope, nextId, prevId, paperless, client]);
 
+  // Full screen: an edge swipe or Android back leaves full screen first, not the document.
+  useEffect(() => {
+    navigation.setOptions({ gestureEnabled: !fullscreenActive });
+    if (!fullscreenActive) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setFullscreen(false);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [navigation, fullscreenActive]);
+
   const goTo = (target: number | null) => {
     if (target === null) return;
     router.setParams({ id: String(target), version: '', tab });
   };
 
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+  const hasArchive = Boolean(doc?.archived_file_name);
+  const sharesOriginal = original || !hasArchive;
+  const shareLabel = sharing ? 'Wird vorbereitet …' : original && hasArchive ? 'Original teilen oder sichern …' : 'Teilen oder sichern …';
 
   const share = async () => {
     if (!doc) return;
@@ -178,13 +204,12 @@ function DocumentDetail({ id, params }: { id: number; params: DetailParams }) {
         showToast('Teilen ist auf diesem Gerät nicht verfügbar.', { tone: 'error' });
         return;
       }
-      const hasArchive = Boolean(doc.archived_file_name);
-      const extension = hasArchive ? 'pdf' : (/\.([a-z0-9]{1,8})$/i.exec(doc.original_file_name ?? '')?.[1] ?? 'pdf');
+      const extension = sharesOriginal ? (/\.([a-z0-9]{1,8})$/i.exec(doc.original_file_name ?? '')?.[1] ?? 'pdf') : 'pdf';
       const name = `${(doc.title || `Dokument ${doc.id}`).slice(0, 120)}.${extension}`;
-      const uri = await paperless.documents.downloadToCache(doc.id, name, { versionId });
+      const uri = await paperless.documents.downloadToCache(doc.id, name, { versionId, original: sharesOriginal });
       await Sharing.shareAsync(uri, {
-        mimeType: hasArchive ? 'application/pdf' : (doc.mime_type ?? undefined),
-        UTI: hasArchive ? 'com.adobe.pdf' : undefined,
+        mimeType: sharesOriginal ? (doc.mime_type ?? undefined) : 'application/pdf',
+        UTI: sharesOriginal ? undefined : 'com.adobe.pdf',
         dialogTitle: doc.title,
       });
     } catch (error) {
@@ -222,37 +247,50 @@ function DocumentDetail({ id, params }: { id: number; params: DetailParams }) {
         .join(' · ')
     : undefined;
   const readOnly = doc?.user_can_change === false || !can('change', 'document');
+  const tabLabel = TABS.find((t) => t.value === tab)?.label ?? TABS[0].label;
 
   return (
-    <View style={[styles.flex, { backgroundColor: colors.canvas }]}>
-      <View style={{ paddingTop: insets.top + space.xs, paddingHorizontal: gutter, gap: space.sm, paddingBottom: space.sm }}>
-        <View style={[styles.bar, { gap: space.xs }]}>
-          <GlassCircleButton icon="chevronLeft" onPress={back} accessibilityLabel="Zurück" />
-          <View style={styles.titleCol}>
-            <Text variant="headline" numberOfLines={1} accessibilityRole="header">
-              {doc?.title || (state.error ? 'Dokument' : 'Wird geladen …')}
-            </Text>
-            {subtitle ? (
-              <Text variant="caption1" color="textSecondary" numberOfLines={1} tabular>
-                {subtitle}
+    <View style={[styles.flex, { backgroundColor: fullscreenActive ? colors.viewerCanvas : colors.canvas }]}>
+      {fullscreenActive ? <StatusBar hidden animated showHideTransition="fade" /> : null}
+      {fullscreenActive ? null : (
+        <View style={{ paddingTop: insets.top + space.xs, paddingHorizontal: gutter, gap: space.sm, paddingBottom: space.sm }}>
+          <View style={[styles.bar, { gap: space.xs }]}>
+            <GlassCircleButton icon="chevronLeft" onPress={back} accessibilityLabel="Zurück" />
+            <View style={styles.titleCol}>
+              <Text variant="headline" numberOfLines={1} accessibilityRole="header">
+                {doc?.title || (state.error ? 'Dokument' : 'Wird geladen …')}
               </Text>
+              {subtitle ? (
+                <Text variant="caption1" color="textSecondary" numberOfLines={1} tabular>
+                  {subtitle}
+                </Text>
+              ) : null}
+            </View>
+            {docIds.length > 1 ? (
+              <GlassGroup spacing={space.xxs}>
+                <GlassCircleButton icon="chevronUp" size={36} onPress={() => goTo(prevId)} disabled={prevId === null} accessibilityLabel="Vorheriges Dokument" />
+                <GlassCircleButton icon="chevronDown" size={36} onPress={() => goTo(nextId)} disabled={nextId === null} accessibilityLabel="Nächstes Dokument" />
+              </GlassGroup>
             ) : null}
+            {/* the view (former tab row) and the document actions (former "…" menu) in one drop-down */}
+            <DropdownButton
+              label={tabLabel}
+              sizingLabels={TAB_LABELS}
+              accessibilityLabel={`Ansicht: ${tabLabel}`}
+              accessibilityHint="Andere Ansicht wählen, teilen oder löschen"
+              actions={[
+                ...TABS.map((t) => ({ label: t.label, checked: t.value === tab, onPress: () => setTab(t.value) })),
+                doc ? { label: shareLabel, icon: 'share', disabled: sharing, onPress: () => void share() } : null,
+                // only the preview has a full-screen mode
+                doc && tab === 'preview'
+                  ? { label: 'Vollbild', icon: 'fullscreen', disabled: !canFullscreen, onPress: () => setFullscreen(true) }
+                  : null,
+                doc && can('delete', 'document') ? { label: 'In den Papierkorb', icon: 'trash', destructive: true, onPress: remove } : null,
+              ]}
+            />
           </View>
-          {docIds.length > 1 ? (
-            <GlassGroup spacing={space.xxs}>
-              <GlassCircleButton icon="chevronUp" size={36} onPress={() => goTo(prevId)} disabled={prevId === null} accessibilityLabel="Vorheriges Dokument" />
-              <GlassCircleButton icon="chevronDown" size={36} onPress={() => goTo(nextId)} disabled={nextId === null} accessibilityLabel="Nächstes Dokument" />
-            </GlassGroup>
-          ) : null}
-          <GlassGroup spacing={space.xxs}>
-            <GlassCircleButton icon="share" size={36} onPress={() => void share()} disabled={!doc || sharing} accessibilityLabel="PDF teilen oder sichern" />
-            {can('delete', 'document') ? (
-              <GlassCircleButton icon="trash" size={36} iconColor="danger" onPress={remove} disabled={!doc} accessibilityLabel="In den Papierkorb" />
-            ) : null}
-          </GlassGroup>
         </View>
-        <SegmentedControl<DetailTab> options={TABS} value={tab} onChange={setTab} />
-      </View>
+      )}
 
       <View style={styles.flex}>
         {!doc ? (
@@ -265,7 +303,16 @@ function DocumentDetail({ id, params }: { id: number; params: DetailParams }) {
             onAction={() => setNonce((n) => n + 1)}
           />
         ) : tab === 'preview' ? (
-          <PdfPreviewPane doc={doc} versionId={versionId} onVersionChange={setVersionId} />
+          <PdfPreviewPane
+            doc={doc}
+            versionId={versionId}
+            onVersionChange={setVersionId}
+            original={original}
+            onOriginalChange={setOriginal}
+            fullscreen={fullscreenActive}
+            onFullscreenChange={setFullscreen}
+            onCanFullscreenChange={setCanFullscreen}
+          />
         ) : tab === 'inspector' ? null : tab === 'versions' ? (
           <VersionsPane
             doc={doc}

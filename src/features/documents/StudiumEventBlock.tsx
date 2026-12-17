@@ -165,7 +165,7 @@ export function StudiumEventBlock({ doc, dirty, onTitleChanged }: StudiumEventBl
         <Text variant="footnote" color="textSecondary" weight="600" style={styles.heading}>
           TERMIN
         </Text>
-        {busy || loading ? <ActivityIndicator size="small" /> : null}
+        <ActivityIndicator size="small" animating={busy || loading} hidesWhenStopped />
       </View>
 
       {event ? (

@@ -1,7 +1,8 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { describeApiError } from '../../api/client';
-import { Button, SegmentedControl, Text, useToast } from '../../components';
+import { Button, Icon, SegmentedControl, StatusBadge, Text, useToast } from '../../components';
+import { selection } from '../../lib/haptics';
 import {
   QUICK_FILTERS,
   STATUS_OPTIONS,
@@ -25,7 +26,7 @@ import { useTheme } from '../../theme';
 import { EventRow } from './EventRow';
 import { ATTENDANCE_OPTIONS, applyEventFilters, attendanceAutoLabel, periodLabel, sortEvents } from './logic';
 import { SeriesSummaryCards } from './SeriesSummaryCards';
-import { Card, DateField, FieldLabel, InlineState, OptionSheet, PageModal, Row, SelectField, TogglePill, type PickerOption } from './ui';
+import { Card, ColorDot, DateField, FieldLabel, InlineState, OptionSheet, PageModal, Row, TogglePill, type PickerOption } from './ui';
 import { useAsyncData } from './useAsyncData';
 
 const PAGE = 60;
@@ -54,8 +55,9 @@ export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null
   const toast = useToast();
   const { invalidate } = useAppActions();
   const revision = useRevision('studium');
-  const { colors, space, radius } = useTheme();
+  const { colors, space, radius, isDark } = useTheme();
   const [filters, setFilters] = useState<StudiumEventFilterState>(() => initialEventFilters(initialSeriesId));
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [picker, setPicker] = useState<Picker>(null);
   const [attendanceFor, setAttendanceFor] = useState<StudiumEvent | null>(null);
@@ -126,6 +128,7 @@ export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null
     [events, filters.statuses, filters.attendance, filters.onlyPast, filters.showUnmapped, filters.sort],
   );
   const summaries = useMemo(() => summarizeSeries(events), [events]);
+  const totalGaps = useMemo(() => summaries.reduce((sum, s) => sum + s.gaps, 0), [summaries]);
   const quick = activeQuickFilter(filters.statuses, filters.attendance, filters.onlyPast);
   const period = defaultPeriod();
   const moreCount = [
@@ -195,58 +198,90 @@ export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null
 
   return (
     <View style={{ gap: space.md }}>
-      <Card>
-        <View style={[styles.row, { gap: space.sm }]}>
-          <SelectField
-            label="Modul"
-            value={selectedModule?.name ?? null}
-            dotColor={selectedModule ? moduleColor(selectedModule.id) : undefined}
-            onPress={() => setPicker('module')}
-            style={styles.flex}
-          />
-          <SelectField
-            label="Veranstaltung"
-            value={selectedSeries ? `${seriesShort(selectedSeries)} – ${selectedSeries.name}` : null}
-            dotColor={selectedSeries ? seriesColor({ color: selectedSeries.color, correspondent: selectedSeries.correspondent }) : undefined}
-            onPress={() => setPicker('series')}
-            style={styles.flex}
-          />
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.xs }}>
-          {QUICK_FILTERS.map((filter) => (
-            <TogglePill
-              key={filter.id}
-              label={filter.label}
-              selected={quick === filter.id}
-              onPress={() => update({ statuses: new Set(filter.statuses), attendance: filter.attendance, onlyPast: false })}
-            />
-          ))}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.row, { gap: space.xs }]}>
+        <FilterSelectPill
+          label={selectedModule?.name ?? 'Modul'}
+          selected={selectedModule !== undefined}
+          dotColor={selectedModule ? moduleColor(selectedModule.id) : undefined}
+          accessibilityLabel={`Modul: ${selectedModule?.name ?? 'Alle'}`}
+          onPress={() => setPicker('module')}
+        />
+        <FilterSelectPill
+          label={selectedSeries ? seriesShort(selectedSeries) : 'Veranstaltung'}
+          selected={selectedSeries !== undefined}
+          dotColor={selectedSeries ? seriesColor({ color: selectedSeries.color, correspondent: selectedSeries.correspondent }) : undefined}
+          accessibilityLabel={`Veranstaltung: ${selectedSeries ? `${seriesShort(selectedSeries)} – ${selectedSeries.name}` : 'Alle'}`}
+          onPress={() => setPicker('series')}
+        />
+        <View style={[styles.pillDivider, { backgroundColor: colors.separator }]} />
+        {QUICK_FILTERS.map((filter) => (
           <TogglePill
-            label={moreCount ? `Weitere Filter (${moreCount})` : 'Weitere Filter'}
-            selected={moreCount > 0}
-            onPress={() => setMoreOpen(true)}
+            key={filter.id}
+            label={filter.label}
+            selected={quick === filter.id}
+            onPress={() => update({ statuses: new Set(filter.statuses), attendance: filter.attendance, onlyPast: false })}
           />
-          {isFiltered ? <TogglePill label="Zurücksetzen" selected={false} onPress={() => update(initialEventFilters(null))} /> : null}
-        </ScrollView>
-      </Card>
+        ))}
+        <TogglePill
+          label={moreCount ? `Filter (${moreCount})` : 'Weitere Filter'}
+          selected={moreCount > 0}
+          onPress={() => setMoreOpen(true)}
+        />
+        {isFiltered ? <TogglePill label="Zurücksetzen" selected={false} onPress={() => update(initialEventFilters(null))} /> : null}
+      </ScrollView>
 
       {summaries.length > 0 ? (
-        <View style={{ gap: space.xs }}>
-          <View style={[styles.row, styles.wrap, { columnGap: space.xs }]}>
-            <Text variant="footnote" color="textSecondary" weight="600">
-              {periodLabel(filters.from, filters.to)}
-            </Text>
-            {listOnly ? (
-              <Text variant="footnote" color="textTertiary">
-                Status, Anwesenheit und „nur vergangene“ filtern nur die Liste.
+        <View style={{ gap: space.sm }}>
+          <Pressable
+            onPress={() => {
+              selection();
+              setSummaryOpen((open) => !open);
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: summaryOpen }}
+            accessibilityLabel={`Übersicht nach Veranstaltung, ${summaries.length} ${summaries.length === 1 ? 'Veranstaltung' : 'Veranstaltungen'}${totalGaps > 0 ? `, ${totalGaps === 1 ? '1 Lücke' : `${totalGaps} Lücken`}` : ''}`}
+            style={({ pressed }) => [
+              styles.row,
+              {
+                minHeight: 48,
+                paddingHorizontal: space.md,
+                paddingVertical: space.xs + 2,
+                gap: space.xs,
+                borderRadius: radius.card,
+                borderCurve: 'continuous',
+                backgroundColor: pressed ? colors.surfaceHover : colors.surface,
+                borderWidth: isDark ? 0 : StyleSheet.hairlineWidth,
+                borderColor: colors.borderSubtle,
+              },
+            ]}
+          >
+            <View style={[styles.flex, { gap: 1 }]}>
+              <Text variant="subheadline" weight="600" numberOfLines={1}>
+                Übersicht nach Veranstaltung
               </Text>
+              <Text variant="caption1" color="textSecondary" numberOfLines={1}>
+                {`${summaries.length} ${summaries.length === 1 ? 'Veranstaltung' : 'Veranstaltungen'} · ${periodLabel(filters.from, filters.to)}`}
+              </Text>
+            </View>
+            {!summaryOpen && totalGaps > 0 ? (
+              <StatusBadge label={totalGaps === 1 ? '1 Lücke' : `${totalGaps} Lücken`} tone="warn" />
             ) : null}
-          </View>
-          <SeriesSummaryCards
-            summaries={summaries}
-            selectedSeries={series}
-            onSelectSeries={(id) => update({ series: series === id ? null : id })}
-          />
+            <Icon name={summaryOpen ? 'chevronDown' : 'chevronRight'} size={13} color="textTertiary" weight="semibold" />
+          </Pressable>
+          {summaryOpen ? (
+            <View style={{ gap: space.xs }}>
+              {listOnly ? (
+                <Text variant="footnote" color="textTertiary" style={{ paddingHorizontal: space.xxs }}>
+                  Status, Anwesenheit und „nur vergangene“ filtern nur die Liste.
+                </Text>
+              ) : null}
+              <SeriesSummaryCards
+                summaries={summaries}
+                selectedSeries={series}
+                onSelectSeries={(id) => update({ series: series === id ? null : id })}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -447,8 +482,58 @@ function MoreFiltersSheet({
   );
 }
 
+function FilterSelectPill({
+  label,
+  selected,
+  dotColor,
+  accessibilityLabel,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  dotColor?: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+}) {
+  const { colors, radius, space } = useTheme();
+  return (
+    <Pressable
+      onPress={() => {
+        selection();
+        onPress();
+      }}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={4}
+      style={({ pressed }) => [
+        styles.row,
+        styles.selectPill,
+        {
+          minHeight: 32,
+          paddingHorizontal: space.sm,
+          gap: space.xxs + 2,
+          borderRadius: radius.pill,
+          backgroundColor: selected ? colors.accentSoft : colors.pill,
+          borderWidth: 1,
+          borderColor: selected ? colors.accentRing : colors.transparent,
+          opacity: pressed ? 0.7 : 1,
+        },
+      ]}
+    >
+      {dotColor ? <ColorDot color={dotColor} size={8} /> : null}
+      <Text variant="footnote" weight="600" color={selected ? 'accent' : 'text'} numberOfLines={1} style={styles.selectPillText}>
+        {label}
+      </Text>
+      <Icon name="chevronDown" size={10} color={selected ? 'accent' : 'textTertiary'} weight="semibold" />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   row: { flexDirection: 'row', alignItems: 'center' },
-  wrap: { flexWrap: 'wrap' },
+  pillDivider: { width: StyleSheet.hairlineWidth, height: 18 },
+  selectPill: { maxWidth: 180 },
+  selectPillText: { flexShrink: 1 },
 });

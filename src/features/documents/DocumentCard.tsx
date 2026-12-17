@@ -23,7 +23,6 @@ export interface DocumentCardProps {
   onPress: (doc: PaperlessDocument) => void;
   onLongPress?: (doc: PaperlessDocument) => void;
   onToggleSelect?: (doc: PaperlessDocument) => void;
-  onPreview?: (doc: PaperlessDocument) => void;
 }
 
 /** Grid card: white paper sheet with overlays, title, meta row, badges, tag dots. */
@@ -37,7 +36,6 @@ export const DocumentCard = memo(function DocumentCard({
   onPress,
   onLongPress,
   onToggleSelect,
-  onPreview,
 }: DocumentCardProps) {
   const { colors, space, radius, shadows } = useTheme();
   const taxonomy = useTaxonomyLookup();
@@ -90,19 +88,8 @@ export const DocumentCard = memo(function DocumentCard({
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.ring, { borderRadius: radius.md + 3, borderColor: colors.accentRing }]} />
           ) : null}
 
-          {onPreview && !selectMode ? (
-            <Pressable
-              onPress={() => onPreview(doc)}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel="Vorschau öffnen"
-              style={[styles.overlay, styles.topLeft, styles.round, { backgroundColor: colors.glassStrong }]}
-            >
-              <Icon name="eye" size={14} color="text" weight="medium" />
-            </Pressable>
-          ) : null}
-
-          {selectMode || onToggleSelect ? (
+          {/* only while selecting: outside of it a long press or "Auswählen" in the "…" menu starts the selection */}
+          {selectMode ? (
             <Pressable
               onPress={() => onToggleSelect?.(doc)}
               hitSlop={8}
@@ -117,7 +104,6 @@ export const DocumentCard = memo(function DocumentCard({
                   backgroundColor: selected ? colors.accent : colors.glassStrong,
                   borderColor: selected ? colors.paper : colors.borderMedium,
                   borderWidth: 1.5,
-                  opacity: selectMode || selected ? 1 : 0.55,
                 },
               ]}
             >
@@ -181,7 +167,6 @@ const styles = StyleSheet.create({
   thumb: { borderWidth: 0, shadowOpacity: 0, elevation: 0 },
   ring: { margin: -4, borderWidth: 3 },
   overlay: { position: 'absolute' },
-  topLeft: { top: 8, left: 8 },
   topRight: { top: 8, right: 8 },
   bottomLeft: { bottom: 8, left: 8 },
   bottomRight: { bottom: 8, right: 8 },

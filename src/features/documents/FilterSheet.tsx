@@ -4,7 +4,7 @@ import { Button, InsetList, ListRow, Section, Text } from '../../components';
 import type { SavedView } from '../../api/types';
 import { parseDateKey } from '../../lib/format';
 import { useTaxonomy } from '../../state/TaxonomyContext';
-import { useTheme } from '../../theme';
+import { savedViewIconName, useTheme } from '../../theme';
 import { DateField } from './DateField';
 import { FilterPill } from './FilterPill';
 import {
@@ -82,7 +82,7 @@ function FilterSheetContent({ visible, filters, savedViews, activeSavedViewId, o
               <ListRow
                 key={view.id}
                 title={view.name}
-                icon="savedView"
+                icon={savedViewIconName(view.icon)}
                 selected={view.id === activeSavedViewId}
                 value={view.id === activeSavedViewId ? 'Aktiv' : undefined}
                 valueColor="accent"

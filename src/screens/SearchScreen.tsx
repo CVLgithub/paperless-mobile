@@ -13,6 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  ActionMenu,
   Button,
   Chip,
   CollapsingBar,
@@ -349,10 +350,13 @@ export function SearchScreen() {
           accessibilityLabel="Suchbegriff"
         />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -gutter }} contentContainerStyle={{ paddingHorizontal: gutter, gap: space.xs }}>
-          {MODES.map((m) => (
-            <Chip key={m.value} label={m.label} selected={mode === m.value} onPress={() => setMode(m.value)} />
-          ))}
-          <View style={{ width: space.xs }} />
+          {/* one chip for the search mode (a menu) instead of three next to the filters */}
+          <ActionMenu
+            title="Suchen in …"
+            actions={MODES.map((m) => ({ label: `${m.label} – ${m.hint.split(',')[0]}`, checked: mode === m.value, onPress: () => setMode(m.value) }))}
+          >
+            <Chip label={modeInfo.label} icon="chevronDown" selected accessibilityLabel={`Suchmodus: ${modeInfo.label}. Ändern`} />
+          </ActionMenu>
           {(['correspondent', 'documentType', 'tag'] as Filter[]).map((kind) => {
             const value = filterValue(kind);
             const tag = kind === 'tag' && value !== null ? taxonomy.tagById(value) : undefined;
@@ -370,9 +374,11 @@ export function SearchScreen() {
             );
           })}
         </ScrollView>
-        <Text variant="caption1" color="textTertiary">
-          {modeInfo.hint}
-        </Text>
+        {mode === 'query' ? (
+          <Text variant="caption1" color="textTertiary">
+            {modeInfo.hint}
+          </Text>
+        ) : null}
       </View>
 
       {showSuggestions ? (
@@ -412,7 +418,8 @@ export function SearchScreen() {
             <Text variant="footnote" color="textSecondary" weight="600" style={styles.flex}>
               {loading && !shown ? 'Suche …' : shown ? (shown.count === 1 ? '1 Treffer' : `${formatNumber(shown.count)} Treffer`) : ''}
             </Text>
-            {loading ? <ActivityIndicator size="small" /> : null}
+            {/* always mounted (hidden when idle): the results must not jump on every keystroke */}
+            <ActivityIndicator size="small" animating={loading} hidesWhenStopped />
           </View>
           {shown?.error ? (
             <EmptyState icon="error" title="Suche fehlgeschlagen" message={shown.error} />

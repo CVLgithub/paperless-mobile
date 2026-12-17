@@ -57,6 +57,8 @@ export const ICONS = {
   share: { sf: 'square.and.arrow.up', mci: 'share-variant-outline' },
   download: { sf: 'arrow.down.circle', mci: 'download-outline' },
   open: { sf: 'arrow.up.right.square', mci: 'open-in-new' },
+  fullscreen: { sf: 'arrow.up.left.and.arrow.down.right', mci: 'arrow-expand' },
+  exitFullscreen: { sf: 'arrow.down.right.and.arrow.up.left', mci: 'arrow-collapse' },
   copy: { sf: 'doc.on.clipboard', mci: 'content-copy' },
   edit: { sf: 'pencil', mci: 'pencil-outline' },
   delete: { sf: 'trash', mci: 'trash-can-outline' },
@@ -87,6 +89,8 @@ export const ICONS = {
   chevronLeft: { sf: 'chevron.left', mci: 'chevron-left' },
   chevronDown: { sf: 'chevron.down', mci: 'chevron-down' },
   chevronUp: { sf: 'chevron.up', mci: 'chevron-up' },
+  /** pop-up button (a menu that picks one of several values) */
+  selector: { sf: 'chevron.up.chevron.down', mci: 'unfold-more-horizontal' },
 
   // --- status -------------------------------------------------------------------------
   info: { sf: 'info.circle', mci: 'information-outline' },
@@ -146,9 +150,98 @@ const ALIASES: Record<string, IconName> = {
 
 const ICON_TABLE = ICONS as Record<string, IconMapping>;
 
-/** Mapping for a semantic name or alias, `null` for raw MCI names. */
+export interface SavedViewIconOption extends IconMapping {
+  /** Bootstrap icon name stored in `SavedView.icon` */
+  id: string;
+  /** German name (accessibility label of the picker) */
+  label: string;
+}
+
+/** Saved views without an icon (or with one this app doesn't know) show this one. */
+export const DEFAULT_SAVED_VIEW_ICON = 'funnel';
+
+/**
+ * Icons a saved view can carry: `SavedView.Icon` in the backend and
+ * `SAVED_VIEW_ICONS` in the web UI, same ids and order. SF Symbols newer than
+ * SF Symbols 5 (iOS 17): `checkmark.seal.text.page`, `wallet.bifold`, `receipt`.
+ */
+export const SAVED_VIEW_ICONS: readonly SavedViewIconOption[] = [
+  { id: 'archive', label: 'Archiv', sf: 'archivebox', mci: 'archive-outline' },
+  { id: 'bank', label: 'Bank', sf: 'building.columns', mci: 'bank-outline' },
+  { id: 'basket', label: 'Korb', sf: 'basket', mci: 'basket-outline' },
+  { id: 'bell', label: 'Glocke', sf: 'bell', mci: 'bell-outline' },
+  { id: 'bookmark', label: 'Lesezeichen', sf: 'bookmark', mci: 'bookmark-outline' },
+  { id: 'boxes', label: 'Kisten', sf: 'shippingbox', mci: 'package-variant-closed' },
+  { id: 'briefcase', label: 'Aktentasche', sf: 'briefcase', mci: 'briefcase-outline' },
+  { id: 'building', label: 'Gebäude', sf: 'building.2', mci: 'office-building-outline' },
+  { id: 'calculator', label: 'Rechner', sf: 'plus.forwardslash.minus', mci: 'calculator-variant-outline' },
+  { id: 'calendar', label: 'Kalender', sf: 'calendar', mci: 'calendar-blank-outline' },
+  { id: 'camera', label: 'Kamera', sf: 'camera', mci: 'camera-outline' },
+  { id: 'card-checklist', label: 'Checkliste', sf: 'list.bullet.clipboard', mci: 'clipboard-list-outline' },
+  { id: 'cash', label: 'Bargeld', sf: 'banknote', mci: 'cash' },
+  { id: 'chat-left-text', label: 'Nachricht', sf: 'text.bubble', mci: 'message-text-outline' },
+  { id: 'check-circle', label: 'Erledigt', sf: 'checkmark.circle', mci: 'check-circle-outline' },
+  { id: 'clipboard', label: 'Klemmbrett', sf: 'clipboard', mci: 'clipboard-outline' },
+  { id: 'clock-history', label: 'Verlauf', sf: 'clock.arrow.circlepath', mci: 'history' },
+  { id: 'credit-card', label: 'Kreditkarte', sf: 'creditcard', mci: 'credit-card-outline' },
+  { id: 'download', label: 'Download', sf: 'tray.and.arrow.down', mci: 'tray-arrow-down' },
+  { id: 'envelope', label: 'Brief', sf: 'envelope', mci: 'email-outline' },
+  { id: 'exclamation-triangle', label: 'Warnung', sf: 'exclamationmark.triangle', mci: 'alert-outline' },
+  { id: 'file-earmark', label: 'Datei', sf: 'doc', mci: 'file-outline' },
+  { id: 'file-earmark-check', label: 'Geprüfte Datei', sf: 'checkmark.seal.text.page', mci: 'file-check-outline' },
+  { id: 'file-earmark-lock', label: 'Gesperrte Datei', sf: 'lock.doc', mci: 'file-lock-outline' },
+  { id: 'file-earmark-medical', label: 'Medizinische Datei', sf: 'cross.case', mci: 'medical-bag' },
+  { id: 'file-earmark-person', label: 'Personendatei', sf: 'person.text.rectangle', mci: 'file-account-outline' },
+  { id: 'file-earmark-spreadsheet', label: 'Tabelle', sf: 'tablecells', mci: 'file-table-outline' },
+  { id: 'file-text', label: 'Textdatei', sf: 'doc.text', mci: 'file-document-outline' },
+  { id: 'files', label: 'Dateien', sf: 'doc.on.doc', mci: 'file-multiple-outline' },
+  { id: 'folder', label: 'Ordner', sf: 'folder', mci: 'folder-outline' },
+  { id: 'funnel', label: 'Filter', sf: 'line.3.horizontal.decrease.circle', mci: 'filter-variant' },
+  { id: 'gear', label: 'Zahnrad', sf: 'gearshape', mci: 'cog-outline' },
+  { id: 'globe2', label: 'Globus', sf: 'globe', mci: 'web' },
+  { id: 'hash', label: 'Raute', sf: 'number', mci: 'pound' },
+  { id: 'heart', label: 'Herz', sf: 'heart', mci: 'heart-outline' },
+  { id: 'house', label: 'Haus', sf: 'house', mci: 'home-outline' },
+  { id: 'inbox', label: 'Posteingang', sf: 'tray', mci: 'inbox-outline' },
+  { id: 'journals', label: 'Hefte', sf: 'books.vertical', mci: 'notebook-multiple' },
+  { id: 'list-task', label: 'Aufgabenliste', sf: 'checklist', mci: 'format-list-checks' },
+  { id: 'newspaper', label: 'Zeitung', sf: 'newspaper', mci: 'newspaper-variant-outline' },
+  { id: 'paperclip', label: 'Anhang', sf: 'paperclip', mci: 'paperclip' },
+  { id: 'people', label: 'Personen', sf: 'person.2', mci: 'account-multiple-outline' },
+  { id: 'person', label: 'Person', sf: 'person', mci: 'account-outline' },
+  { id: 'printer', label: 'Drucker', sf: 'printer', mci: 'printer-outline' },
+  { id: 'receipt', label: 'Quittung', sf: 'receipt', mci: 'receipt-text-outline' },
+  { id: 'safe', label: 'Tresor', sf: 'lock.square', mci: 'safe-square-outline' },
+  { id: 'search', label: 'Suche', sf: 'magnifyingglass', mci: 'magnify' },
+  { id: 'send', label: 'Senden', sf: 'paperplane', mci: 'send-outline' },
+  { id: 'shop', label: 'Laden', sf: 'storefront', mci: 'storefront-outline' },
+  { id: 'stack', label: 'Stapel', sf: 'square.3.layers.3d', mci: 'layers-outline' },
+  { id: 'stars', label: 'Sterne', sf: 'sparkles', mci: 'star-four-points-outline' },
+  { id: 'tag', label: 'Tag', sf: 'tag', mci: 'tag-outline' },
+  { id: 'tags', label: 'Tags', sf: 'tag.square', mci: 'tag-multiple-outline' },
+  { id: 'telephone', label: 'Telefon', sf: 'phone', mci: 'phone-outline' },
+  { id: 'truck', label: 'Lieferwagen', sf: 'truck.box', mci: 'truck-outline' },
+  { id: 'upc-scan', label: 'Barcode', sf: 'barcode.viewfinder', mci: 'barcode-scan' },
+  { id: 'wallet2', label: 'Geldbörse', sf: 'wallet.bifold', mci: 'wallet-outline' },
+];
+
+const SAVED_VIEW_PREFIX = 'savedView:';
+const SAVED_VIEW_ICON_TABLE = new Map(SAVED_VIEW_ICONS.map((option) => [option.id, option]));
+
+/** Whether this app knows the saved view icon `id`. */
+export function isSavedViewIcon(id: string | null | undefined): id is string {
+  return Boolean(id && SAVED_VIEW_ICON_TABLE.has(id));
+}
+
+/** `<Icon name>` for a saved view's `icon` field; unknown or missing icons fall back to the funnel. */
+export function savedViewIconName(icon: string | null | undefined): string {
+  return SAVED_VIEW_PREFIX + (isSavedViewIcon(icon) ? icon : DEFAULT_SAVED_VIEW_ICON);
+}
+
+/** Mapping for a semantic name, alias or `savedViewIconName()`, `null` for raw MCI names. */
 export function resolveIcon(name: string): IconMapping | null {
   if (Object.prototype.hasOwnProperty.call(ICON_TABLE, name)) return ICON_TABLE[name];
+  if (name.startsWith(SAVED_VIEW_PREFIX)) return SAVED_VIEW_ICON_TABLE.get(name.slice(SAVED_VIEW_PREFIX.length)) ?? null;
   const alias = ALIASES[name];
   return alias ? ICON_TABLE[alias] : null;
 }
