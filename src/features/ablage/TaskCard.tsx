@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { PaperlessTask } from '../../api/types';
 import { Button, Icon, InsetList, StatusBadge, Text } from '../../components';
@@ -10,11 +10,11 @@ import { formatDuration, taskFilename, taskMessage, taskStatusMeta, taskTypeLabe
 export interface TaskCardProps {
   task: PaperlessTask;
   acknowledging: boolean;
-  onAcknowledge: () => void;
+  onAcknowledge: (task: PaperlessTask) => void;
   onOpenDocument: (id: number) => void;
 }
 
-export function TaskCard({ task, acknowledging, onAcknowledge, onOpenDocument }: TaskCardProps) {
+export const TaskCard = memo(function TaskCard({ task, acknowledging, onAcknowledge, onOpenDocument }: TaskCardProps) {
   const { space, layout } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const status = taskStatusMeta(task);
@@ -73,14 +73,14 @@ export function TaskCard({ task, acknowledging, onAcknowledge, onOpenDocument }:
               <Button label="Dokument öffnen" icon="document" variant="soft" size="small" onPress={() => onOpenDocument(documentId)} />
             ) : null}
             {!task.acknowledged ? (
-              <Button label="Quittieren" icon="check" variant="secondary" size="small" loading={acknowledging} onPress={onAcknowledge} />
+              <Button label="Quittieren" icon="check" variant="secondary" size="small" loading={acknowledging} onPress={() => onAcknowledge(task)} />
             ) : null}
           </View>
         ) : null}
       </View>
     </InsetList>
   );
-}
+});
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

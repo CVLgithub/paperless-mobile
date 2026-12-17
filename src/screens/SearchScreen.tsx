@@ -1,16 +1,28 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Button,
   Chip,
+  CollapsingBar,
   DocumentThumbnail,
   EmptyState,
   Icon,
   InsetList,
   ListRow,
-  ScreenContainer,
+  NAV_BAR_HEIGHT,
+  ScreenHeader,
   Section,
   Text,
   TextField,
@@ -24,9 +36,11 @@ import { parseHighlights, type HighlightSegment } from '../features/documents/se
 import { usePickerItems } from '../features/documents/usePickerItems';
 import { formatDate, formatNumber } from '../lib/format';
 import { selection as hapticSelection } from '../lib/haptics';
+import { appResponseCache } from '../lib/responseCache';
+import { prefetchThumbnails } from '../lib/thumbnailPrefetch';
 import { useRevision } from '../state/AppStateContext';
-import { useApi } from '../state/AuthContext';
-import { useTaxonomy } from '../state/TaxonomyContext';
+import { useApi, useSessionScope } from '../state/AuthContext';
+import { useTaxonomyLookup } from '../state/TaxonomyContext';
 import { correspondentColor, useTheme } from '../theme';
 
 type SearchMode = 'text' | 'title' | 'query';
@@ -42,24 +56,34 @@ const RECENT_MAX = 10;
 const PAGE_SIZE = 25;
 const SEARCH_DEBOUNCE_MS = 450;
 const AUTOCOMPLETE_DEBOUNCE_MS = 200;
+const SEARCH_STALE_MS = 30_000;
+const AUTOCOMPLETE_STALE_MS = 60_000;
 
 type Filter = 'correspondent' | 'documentType' | 'tag';
 
-interface SearchResult {
-  key: string;
+interface CachedSearchPage {
   docs: PaperlessDocument[];
   count: number;
   page: number;
   hasMore: boolean;
+}
+
+interface SearchResult extends CachedSearchPage {
+  key: string;
   error: string | null;
 }
 
-/** Tab „Suche“: Volltext / Titel / erweiterte Suche, Vorschläge, letzte Suchen, Filter, Treffer mit Auszug. */
+const keyExtractor = (doc: PaperlessDocument) => String(doc.id);
+
+/** Tab „Suche“: Volltext / Titel / erweiterte Suche, Vorschläge, letzte Suchen, Filter, virtualisierte Treffer mit Auszug. */
 export function SearchScreen() {
-  const { colors, space, radius } = useTheme();
+  const { colors, space, radius, layout } = useTheme();
+  const insets = useSafeAreaInsets();
   const gutter = useScreenGutter();
-  const { paperless } = useApi();
-  const taxonomy = useTaxonomy();
+  const api = useApi();
+  const { paperless } = api;
+  const scope = useSessionScope();
+  const taxonomy = useTaxonomyLookup();
   const items = usePickerItems();
   const documentsRevision = useRevision('documents');
 
@@ -93,18 +117,20 @@ export function SearchScreen() {
     };
   }, []);
 
-  const remember = (term: string) => {
+  const remember = useCallback((term: string) => {
     const value = term.trim();
     if (!value) return;
-    const next = [value, ...recent.filter((x) => x.toLowerCase() !== value.toLowerCase())].slice(0, RECENT_MAX);
-    setRecent(next);
-    void AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
-  };
+    setRecent((prev) => {
+      const next = [value, ...prev.filter((x) => x.toLowerCase() !== value.toLowerCase())].slice(0, RECENT_MAX);
+      void AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
 
-  const clearRecent = () => {
+  const clearRecent = useCallback(() => {
     setRecent([]);
     void AsyncStorage.removeItem(RECENT_KEY).catch(() => {});
-  };
+  }, []);
 
   // debounce the query
   useEffect(() => {
@@ -112,14 +138,15 @@ export function SearchScreen() {
     return () => clearTimeout(timer);
   }, [input]);
 
-  // autocomplete on the last word
+  // autocomplete on the last word (with SWR cache)
   const lastWord = input.split(/\s+/).pop() ?? '';
   useEffect(() => {
     if (mode === 'query' || lastWord.length < 2) return;
     let alive = true;
     const timer = setTimeout(() => {
-      paperless.search
-        .autocomplete(lastWord, 8)
+      const acKey = `search:ac:${lastWord.toLowerCase()}`;
+      const loader = () => paperless.search.autocomplete(lastWord, 8);
+      (scope ? appResponseCache.fetch(scope, acKey, loader, { staleTimeMs: AUTOCOMPLETE_STALE_MS, tags: ['documents'] }) : loader())
         .then((values) => {
           if (alive) setSuggestions({ term: lastWord, values: Array.isArray(values) ? values : [] });
         })
@@ -129,7 +156,7 @@ export function SearchScreen() {
       alive = false;
       clearTimeout(timer);
     };
-  }, [paperless, lastWord, mode]);
+  }, [paperless, lastWord, mode, scope]);
 
   const modeInfo = MODES.find((m) => m.value === mode) ?? MODES[0];
   const hasFilter = filters.correspondent !== null || filters.documentType !== null || filters.tag !== null;
@@ -146,17 +173,27 @@ export function SearchScreen() {
     if (!(debounced && mode === 'query')) params.ordering = '-created';
     return params;
   }, [debounced, modeInfo.param, filters, mode]);
-  const requestKey = `${JSON.stringify(query)}|${documentsRevision}`;
+  const queryKey = JSON.stringify(query);
+  const cacheKey = `search:query:${queryKey}`;
+  const requestKey = `${queryKey}|${documentsRevision}`;
 
   useEffect(() => {
     if (!active) return;
     let alive = true;
-    paperless.documents
-      .list({ ...query, page: 1 })
-      .then((response) => {
+    const loader = async (): Promise<CachedSearchPage> => {
+      const response = await paperless.documents.list({ ...query, page: 1 });
+      const docs = response.results ?? [];
+      return { docs, count: response.count ?? docs.length, page: 1, hasMore: Boolean(response.next) };
+    };
+    const run = scope
+      ? appResponseCache.fetch<CachedSearchPage>(scope, cacheKey, loader, { staleTimeMs: SEARCH_STALE_MS, tags: ['documents'] })
+      : loader();
+
+    run
+      .then((pageData) => {
         if (!alive) return;
-        const docs = response.results ?? [];
-        setResult({ key: requestKey, docs, count: response.count ?? docs.length, page: 1, hasMore: Boolean(response.next), error: null });
+        setResult({ key: requestKey, ...pageData, error: null });
+        if (scope && pageData.docs.length) prefetchThumbnails(api, scope, pageData.docs.slice(0, 12), 12);
       })
       .catch((error) => {
         if (!alive) return;
@@ -165,49 +202,79 @@ export function SearchScreen() {
     return () => {
       alive = false;
     };
-  }, [paperless, query, requestKey, active]);
+  }, [paperless, query, requestKey, active, scope, cacheKey, api]);
 
-  const loading = active && (result?.key !== requestKey || input.trim() !== debounced);
-  const shown = active && result ? result : null;
+  const cachedForQuery = useMemo(
+    () => (active && scope ? appResponseCache.peek<CachedSearchPage>(scope, cacheKey) : undefined),
+    [active, scope, cacheKey],
+  );
+  const shown = useMemo<SearchResult | null>(() => {
+    if (!active) return null;
+    if (result && result.key.split('|')[0] === queryKey) return result;
+    if (cachedForQuery) return { key: `${queryKey}|cached`, ...cachedForQuery, error: null };
+    return result;
+  }, [active, result, queryKey, cachedForQuery]);
+  const loading = active && ((result?.key !== requestKey && !cachedForQuery) || input.trim() !== debounced);
 
-  const loadMore = async () => {
+  const loadMore = useCallback(async () => {
     if (!shown || !shown.hasMore || loadingMore) return;
     const key = shown.key;
     setLoadingMore(true);
     try {
       const response = await paperless.documents.list({ ...query, page: shown.page + 1 });
+      const incoming = response.results ?? [];
+      if (scope && incoming.length) prefetchThumbnails(api, scope, incoming.slice(0, 12), 12);
       setResult((prev) => {
         if (!prev || prev.key !== key) return prev;
         const seen = new Set(prev.docs.map((doc) => doc.id));
-        return {
-          ...prev,
-          docs: [...prev.docs, ...(response.results ?? []).filter((doc) => !seen.has(doc.id))],
-          page: prev.page + 1,
-          hasMore: Boolean(response.next),
-        };
+        const nextDocs = [...prev.docs, ...incoming.filter((doc) => !seen.has(doc.id))];
+        const nextPage = prev.page + 1;
+        const nextHasMore = Boolean(response.next);
+        if (scope) {
+          appResponseCache.set<CachedSearchPage>(
+            scope,
+            cacheKey,
+            { docs: nextDocs, count: prev.count, page: nextPage, hasMore: nextHasMore },
+            { staleTimeMs: SEARCH_STALE_MS, tags: ['documents'] },
+          );
+        }
+        return { ...prev, docs: nextDocs, page: nextPage, hasMore: nextHasMore };
       });
     } catch {
       // keep the shown results
     } finally {
       setLoadingMore(false);
     }
-  };
+  }, [shown, loadingMore, paperless, query, scope, api, cacheKey]);
 
-  const applySuggestion = (value: string) => {
-    hapticSelection();
-    const words = input.split(/\s+/);
-    words[words.length - 1] = value;
-    const next = `${words.join(' ')} `;
-    setInput(next);
-    setDebounced(next.trim());
-    remember(next);
-  };
+  const applySuggestion = useCallback(
+    (value: string) => {
+      hapticSelection();
+      const words = input.split(/\s+/);
+      words[words.length - 1] = value;
+      const next = `${words.join(' ')} `;
+      setInput(next);
+      setDebounced(next.trim());
+      remember(next);
+    },
+    [input, remember],
+  );
 
-  const openResult = (doc: PaperlessDocument) => {
-    if (debounced) remember(debounced);
-    const ids = (shown?.docs ?? []).map((d) => d.id);
-    router.push({ pathname: '/dokument/[id]', params: { id: String(doc.id), docIds: ids.slice(0, 120).join(',') } });
-  };
+  const shownDocsRef = useRef<PaperlessDocument[]>([]);
+  const debouncedRef = useRef(debounced);
+  useEffect(() => {
+    shownDocsRef.current = shown?.docs ?? [];
+    debouncedRef.current = debounced;
+  }, [shown?.docs, debounced]);
+
+  const openResult = useCallback(
+    (doc: PaperlessDocument) => {
+      if (debouncedRef.current) remember(debouncedRef.current);
+      const ids = shownDocsRef.current.map((d) => d.id);
+      router.push({ pathname: '/dokument/[id]', params: { id: String(doc.id), docIds: ids.slice(0, 120).join(',') } });
+    },
+    [remember],
+  );
 
   const showSuggestions = focused && mode !== 'query' && suggestions.term === lastWord && suggestions.values.length > 0 && lastWord.length >= 2;
   const filterLabel = (kind: Filter): string => {
@@ -218,8 +285,51 @@ export function SearchScreen() {
   const filterValue = (kind: Filter) => (kind === 'correspondent' ? filters.correspondent : kind === 'documentType' ? filters.documentType : filters.tag);
   const setFilter = (kind: Filter, value: number | null) => setFilters((prev) => ({ ...prev, [kind]: value }));
 
-  return (
-    <ScreenContainer header={{ title: 'Suche' }} keyboardAvoiding>
+  const listDocs = active && shown?.docs.length ? shown.docs : [];
+  const docCount = listDocs.length;
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: PaperlessDocument; index: number }) => {
+      const first = index === 0;
+      const last = index === docCount - 1;
+      return (
+        <View
+          style={{
+            backgroundColor: colors.surface,
+            borderTopLeftRadius: first ? radius.card : 0,
+            borderTopRightRadius: first ? radius.card : 0,
+            borderBottomLeftRadius: last ? radius.card : 0,
+            borderBottomRightRadius: last ? radius.card : 0,
+            borderLeftWidth: StyleSheet.hairlineWidth,
+            borderRightWidth: StyleSheet.hairlineWidth,
+            borderTopWidth: first ? StyleSheet.hairlineWidth : 0,
+            borderBottomWidth: last ? StyleSheet.hairlineWidth : 0,
+            borderColor: colors.borderSubtle,
+            overflow: 'hidden',
+            opacity: loading ? 0.6 : 1,
+          }}
+        >
+          <SearchResultRow doc={item} isLast={last} onPress={openResult} />
+        </View>
+      );
+    },
+    [docCount, colors.surface, colors.borderSubtle, radius.card, loading, openResult],
+  );
+
+  const isIos = Platform.OS === 'ios';
+  const collapsing = Platform.OS !== 'web';
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const restOffset = isIos ? -insets.top : 0;
+  const paddingTop = collapsing ? (isIos ? NAV_BAR_HEIGHT : insets.top + NAV_BAR_HEIGHT) : space.xs;
+  const barScroll = useMemo(() => Animated.add(scrollY, -restOffset), [scrollY, restOffset]);
+  const onScroll = useMemo(
+    () => (collapsing ? Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }) : undefined),
+    [collapsing, scrollY],
+  );
+
+  const header = (
+    <View style={{ gap: layout.sectionGap, paddingBottom: active && listDocs.length ? space.sm : 0 }}>
+      <ScreenHeader title="Suche" />
       <View style={{ gap: space.sm }}>
         <TextField
           icon="search"
@@ -296,9 +406,7 @@ export function SearchScreen() {
         ) : (
           <EmptyState icon="search" title="Dokumente finden" message="Suche nach Titel, Inhalt oder Notizen. Filter grenzen die Treffer ein." />
         )
-      ) : null}
-
-      {active ? (
+      ) : (
         <View style={{ gap: space.sm }}>
           <View style={[styles.row, { gap: space.xs }]}>
             <Text variant="footnote" color="textSecondary" weight="600" style={styles.flex}>
@@ -311,23 +419,57 @@ export function SearchScreen() {
           ) : shown && !shown.docs.length && !loading ? (
             <EmptyState icon="search" title="Keine Treffer" message="Anderer Suchbegriff oder anderer Modus?" />
           ) : null}
-          {shown?.docs.length ? (
-            <View
-              style={[
-                styles.results,
-                { backgroundColor: colors.surface, borderRadius: radius.card, borderColor: colors.borderSubtle, opacity: loading ? 0.6 : 1 },
-              ]}
-            >
-              {shown.docs.map((doc, index) => (
-                <SearchResultRow key={doc.id} doc={doc} isLast={index === shown.docs.length - 1} onPress={openResult} />
-              ))}
-            </View>
-          ) : null}
-          {shown?.hasMore ? (
-            <Button label="Weitere Treffer laden" variant="secondary" onPress={() => void loadMore()} loading={loadingMore} />
-          ) : null}
         </View>
-      ) : null}
+      )}
+    </View>
+  );
+
+  const footer =
+    active && shown?.hasMore ? (
+      <View style={{ marginTop: space.sm }}>
+        <Button label="Weitere Treffer laden" variant="secondary" onPress={() => void loadMore()} loading={loadingMore} />
+      </View>
+    ) : undefined;
+
+  const handleEndReached = useCallback(() => {
+    if (shown?.hasMore && !loadingMore) void loadMore();
+  }, [shown?.hasMore, loadingMore, loadMore]);
+
+  const list = (
+    <Animated.FlatList
+      data={listDocs}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      ListHeaderComponent={header}
+      ListFooterComponent={footer}
+      onEndReached={handleEndReached}
+      onEndReachedThreshold={0.5}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      updateCellsBatchingPeriod={40}
+      contentInsetAdjustmentBehavior={isIos ? 'automatic' : undefined}
+      contentContainerStyle={{
+        paddingTop,
+        paddingBottom: space.xxl,
+        paddingHorizontal: gutter,
+        width: '100%',
+        maxWidth: layout.maxContentWidth + gutter * 2,
+        alignSelf: 'center',
+      }}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+    />
+  );
+
+  return (
+    <View style={[styles.flex, { backgroundColor: colors.canvas }]}>
+      <KeyboardAvoidingView style={styles.flex} behavior={isIos ? 'padding' : undefined}>
+        {list}
+      </KeyboardAvoidingView>
+      {collapsing ? <CollapsingBar header={{ title: 'Suche' }} scrollY={barScroll} gutter={gutter} /> : null}
 
       {(['correspondent', 'documentType', 'tag'] as Filter[]).map((kind) => (
         <PickerSheet
@@ -341,16 +483,26 @@ export function SearchScreen() {
           onClose={() => setPicker(null)}
         />
       ))}
-    </ScreenContainer>
+    </View>
   );
 }
 
-function SearchResultRow({ doc, isLast, onPress }: { doc: PaperlessDocument; isLast: boolean; onPress: (doc: PaperlessDocument) => void }) {
+const SearchResultRow = memo(function SearchResultRow({
+  doc,
+  isLast,
+  onPress,
+}: {
+  doc: PaperlessDocument;
+  isLast: boolean;
+  onPress: (doc: PaperlessDocument) => void;
+}) {
   const { colors, space } = useTheme();
-  const taxonomy = useTaxonomy();
+  const taxonomy = useTaxonomyLookup();
   const correspondent = taxonomy.correspondentById(doc.correspondent)?.name;
-  const highlights = parseHighlights(doc.__search_hit__?.highlights);
-  const noteHighlights = parseHighlights(doc.__search_hit__?.note_highlights);
+  const highlightsRaw = doc.__search_hit__?.highlights;
+  const noteHighlightsRaw = doc.__search_hit__?.note_highlights;
+  const highlights = useMemo(() => parseHighlights(highlightsRaw), [highlightsRaw]);
+  const noteHighlights = useMemo(() => parseHighlights(noteHighlightsRaw), [noteHighlightsRaw]);
 
   return (
     <Pressable
@@ -386,9 +538,9 @@ function SearchResultRow({ doc, isLast, onPress }: { doc: PaperlessDocument; isL
       {!isLast ? <View style={[styles.separator, { marginLeft: space.md + 40 + space.sm, backgroundColor: colors.separator }]} /> : null}
     </Pressable>
   );
-}
+});
 
-function Snippet({ segments }: { segments: HighlightSegment[] }) {
+const Snippet = memo(function Snippet({ segments }: { segments: HighlightSegment[] }) {
   const { colors } = useTheme();
   return (
     <Text variant="caption1" color="textSecondary" numberOfLines={3}>
@@ -403,14 +555,13 @@ function Snippet({ segments }: { segments: HighlightSegment[] }) {
       )}
     </Text>
   );
-}
+});
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   row: { flexDirection: 'row', alignItems: 'center' },
   top: { alignItems: 'flex-start' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap' },
-  results: { overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
   dot: { width: 7, height: 7, borderRadius: 4 },
   separator: { height: StyleSheet.hairlineWidth },
 });

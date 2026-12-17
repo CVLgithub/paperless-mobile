@@ -7,7 +7,7 @@ import { ServerLevelBanner } from '../features/studium/gate';
 import { numberParam, openStudiumSettings } from '../features/studium/navigation';
 import { ProblemsTab } from '../features/studium/ProblemsTab';
 import { TermineTab } from '../features/studium/TermineTab';
-import { useAppState } from '../state/AppStateContext';
+import { useAppActions, useStudiumBadge } from '../state/AppStateContext';
 import { useApi } from '../state/AuthContext';
 import { useTheme } from '../theme';
 
@@ -22,7 +22,8 @@ function tabParam(value: string | string[] | undefined): StudiumTab | null {
 export function StudiumScreen() {
   const params = useLocalSearchParams<{ tab?: string; seriesId?: string }>();
   const api = useApi();
-  const { invalidate, refreshStudiumProblems, studiumProblemCount } = useAppState();
+  const { invalidate, refreshStudiumProblems } = useAppActions();
+  const { studiumProblemCount } = useStudiumBadge();
   const { space } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
 

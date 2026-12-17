@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Icon, Text } from '../../components';
 import { WEEKDAYS_SHORT } from '../../studium/utils';
@@ -13,7 +13,7 @@ import type { StudiumEvent } from '../../studium/types';
  * event chips, narrow phones coloured bars; the day, `+N` and the document
  * badge open the week of that day.
  */
-export function MonthGrid({ weeks, width, onOpenDay }: { weeks: MonthCell[][]; width: number; onOpenDay: (date: Date) => void }) {
+export const MonthGrid = memo(function MonthGrid({ weeks, width, onOpenDay }: { weeks: MonthCell[][]; width: number; onOpenDay: (date: Date) => void }) {
   const { colors, space, radius } = useTheme();
   const colWidth = width / 7;
   const compact = colWidth < 64;
@@ -108,9 +108,9 @@ export function MonthGrid({ weeks, width, onOpenDay }: { weeks: MonthCell[][]; w
       ))}
     </View>
   );
-}
+});
 
-function EventBar({ event }: { event: StudiumEvent }) {
+const EventBar = memo(function EventBar({ event }: { event: StudiumEvent }) {
   const tile = useTileColors(event);
   return (
     <View
@@ -124,7 +124,7 @@ function EventBar({ event }: { event: StudiumEvent }) {
       }}
     />
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row' },

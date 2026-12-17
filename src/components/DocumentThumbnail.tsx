@@ -1,5 +1,6 @@
-import React, { memo, useEffect, useMemo, useState } from 'react';
-import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { memo, useMemo, useState } from 'react';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Image } from 'expo-image';
 import { useApi } from '../state/AuthContext';
 import { useTheme } from '../theme';
 import { Icon } from './Icon';
@@ -7,7 +8,7 @@ import { Text } from './Text';
 
 export interface DocumentThumbnailProps {
   documentId: number;
-  /** checksum of the newest version: lets the image cache keep the thumbnail */
+  /** checksum or modified timestamp: lets the disk/memory cache keep or bust the thumbnail */
   cacheKey?: string | null;
   versionId?: number | null;
   /** width in pt; height follows the A4 aspect unless `height` is given */
@@ -24,8 +25,10 @@ export interface DocumentThumbnailProps {
 
 /**
  * Authenticated thumbnail (`/api/documents/{id}/thumb/` with
- * `Authorization: Token …`). The paper stays white in dark mode like the web
- * Redesign; while loading or on errors a calm page glyph is shown.
+ * `Authorization: Token …`) rendered via `expo-image` (native SDWebImage
+ * memory + disk caching and background decoding on iOS). The paper stays white
+ * in dark mode like the web Redesign; while loading or on errors a calm page
+ * glyph is shown.
  */
 export const DocumentThumbnail = memo(function DocumentThumbnail({
   documentId,
@@ -41,8 +44,6 @@ export const DocumentThumbnail = memo(function DocumentThumbnail({
 }: DocumentThumbnailProps) {
   const { colors, layout, radius: radii, shadows } = useTheme();
   const { paperless, client } = useApi();
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const resolvedHeight = height ?? Math.round(width * layout.paperAspect);
   const borderRadius = radius ?? (width < 60 ? radii.xs : radii.sm);
 
@@ -54,10 +55,10 @@ export const DocumentThumbnail = memo(function DocumentThumbnail({
     }
   }, [client, paperless, documentId, versionId, cacheKey]);
 
-  useEffect(() => {
-    setFailed(false);
-    setLoaded(false);
-  }, [source?.uri]);
+  const uri = source?.uri ?? '';
+  const [loadState, setLoadState] = useState<{ uri: string; status: 'loaded' | 'error' }>({ uri: '', status: 'loaded' });
+  const loaded = loadState.uri === uri && loadState.status === 'loaded';
+  const failed = loadState.uri === uri && loadState.status === 'error';
 
   return (
     <View
@@ -84,10 +85,13 @@ export const DocumentThumbnail = memo(function DocumentThumbnail({
         {source && !failed ? (
           <Image
             source={source}
+            cachePolicy="memory-disk"
+            contentFit="cover"
+            transition={100}
+            recyclingKey={uri}
             style={StyleSheet.absoluteFill}
-            resizeMode="cover"
-            onLoad={() => setLoaded(true)}
-            onError={() => setFailed(true)}
+            onLoad={() => setLoadState({ uri, status: 'loaded' })}
+            onError={() => setLoadState({ uri, status: 'error' })}
             accessibilityIgnoresInvertColors
           />
         ) : null}

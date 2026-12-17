@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Icon, Text } from '../../components';
 import type { StudiumManualAssignment, StudiumProblemItem } from '../../studium/types';
-import { useAppState } from '../../state/AppStateContext';
+import { useAppActions } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { renameErrorMessage, resetErrorMessage } from './logic';
@@ -35,7 +35,7 @@ type RenamePhase = 'idle' | 'preview' | 'confirm' | 'running' | 'done';
  */
 export function useBulkRename() {
   const api = useApi();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const { space } = useTheme();
   const [phase, setPhase] = useState<RenamePhase>('idle');
   const [total, setTotal] = useState(0);
@@ -179,7 +179,7 @@ type ResetPhase = 'idle' | 'loading' | 'failed' | 'confirm' | 'running' | 'done'
  */
 export function useBulkReset() {
   const api = useApi();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const [phase, setPhase] = useState<ResetPhase>('idle');
   const [entries, setEntries] = useState<StudiumManualAssignment[]>([]);
   const [progress, setProgress] = useState(0);

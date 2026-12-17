@@ -5,7 +5,6 @@
  * Port of paperless-ngx/src-ui/src/app/services/quick-pdf-merge.service.ts.
  */
 import { File, Paths } from 'expo-file-system';
-import { PDFDocument } from 'pdf-lib';
 import type { PaperlessApi } from '../api/paperless';
 import { sanitizeFilename } from '../api/client';
 
@@ -22,9 +21,10 @@ export interface QuickMergeResult {
   filename: string;
 }
 
-/** Merges already loaded PDF bytes in the given order (pure, no I/O). */
+/** Merges already loaded PDF bytes in the given order (pure, no I/O; lazy-loads `pdf-lib`). */
 export async function mergePdfBytes(buffers: (ArrayBuffer | Uint8Array)[]): Promise<{ bytes: Uint8Array; pageCount: number }> {
   if (buffers.length === 0) throw new Error('Keine Dokumente ausgewählt.');
+  const { PDFDocument } = await import('pdf-lib');
   const merged = await PDFDocument.create();
   for (const buffer of buffers) {
     const source = await PDFDocument.load(buffer, { ignoreEncryption: true });

@@ -29,7 +29,7 @@ import { PickerSheet } from '../features/documents/PickerSheet';
 import { formatDate } from '../lib/format';
 import { quickMergeDocuments, type QuickMergeProgress, type QuickMergeResult } from '../lib/quickMerge';
 import { MERGE_PHASE_LABELS } from '../lib/taskTracking';
-import { useAppState } from '../state/AppStateContext';
+import { useAppActions, useJobs, useSelection } from '../state/AppStateContext';
 import { useApi } from '../state/AuthContext';
 import { useTheme } from '../theme';
 
@@ -54,7 +54,9 @@ function MergeSheet() {
   const { colors, space, radius } = useTheme();
   const params = useLocalSearchParams<{ ids?: string }>();
   const { paperless } = useApi();
-  const { selection, startMerge, jobs, clearSelection, dismissJob } = useAppState();
+  const { selection } = useSelection();
+  const { jobs } = useJobs();
+  const { startMerge, clearSelection, dismissJob } = useAppActions();
   const { showToast } = useToast();
 
   const [initialIds] = useState(() => {

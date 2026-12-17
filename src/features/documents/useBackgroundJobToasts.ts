@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { router } from 'expo-router';
 import { useToast } from '../../components';
-import { useAppState } from '../../state/AppStateContext';
+import { useAppActions, useJobs } from '../../state/AppStateContext';
 import { consumeBackgroundedJob, isJobBackgrounded } from './backgroundJobs';
 
 /**
@@ -9,7 +9,8 @@ import { consumeBackgroundedJob, isJobBackgrounded } from './backgroundJobs';
  * (merge sheet: „Im Hintergrund fortsetzen“) has finished.
  */
 export function useBackgroundJobToasts(): void {
-  const { jobs, dismissJob } = useAppState();
+  const { jobs } = useJobs();
+  const { dismissJob } = useAppActions();
   const { showToast } = useToast();
 
   useEffect(() => {

@@ -19,7 +19,7 @@ import {
 } from '../../studium/settingsUtils';
 import type { StudiumSeries } from '../../studium/types';
 import { seriesColor, seriesShort } from '../../studium/utils';
-import { useAppState } from '../../state/AppStateContext';
+import { useAppActions } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTaxonomy } from '../../state/TaxonomyContext';
 import { MODULE_COLOR_PALETTE, useTheme } from '../../theme';
@@ -110,7 +110,7 @@ function Editor({
 }) {
   const api = useApi();
   const toast = useToast();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const { correspondents, document_types, tags, correspondentById, tagById, documentTypeById } = useTaxonomy();
   const { colors, space, radius } = useTheme();
   const { confirm, modal: previewModal } = useConfirmChange();

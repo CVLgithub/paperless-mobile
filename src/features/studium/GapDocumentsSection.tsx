@@ -4,7 +4,7 @@ import { describeApiError } from '../../api/client';
 import { Button, Text, useToast } from '../../components';
 import { GAP_DOCUMENT_WINDOW_DAYS, eventDayKey, eventDayLabel, isNoteOfSeries, shiftDayKey } from '../../studium/candidates';
 import type { StudiumEvent, StudiumUnassignedDocument } from '../../studium/types';
-import { useAppState, useRevision } from '../../state/AppStateContext';
+import { useAppActions, useRevision } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { createdLabel, describeDateResult, visibleGapEntries } from './logic';
@@ -27,7 +27,7 @@ interface GapDocument {
 export function GapDocumentsSection({ event }: { event: StudiumEvent }) {
   const api = useApi();
   const toast = useToast();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const revision = useRevision('studium');
   const { space } = useTheme();
   const [showAll, setShowAll] = useState(false);

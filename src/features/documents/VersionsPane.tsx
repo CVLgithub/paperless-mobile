@@ -6,7 +6,7 @@ import { Button, EmptyState, Icon, InsetList, ListRow, Section, StatusBadge, Tex
 import { describeApiError } from '../../api/client';
 import type { DocumentVersionInfo, PaperlessDocument } from '../../api/types';
 import { formatDateTime } from '../../lib/format';
-import { useAppState } from '../../state/AppStateContext';
+import { useAppActions } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { DocumentSearchPicker } from './DocumentSearchPicker';
@@ -29,7 +29,7 @@ export function VersionsPane({ doc, selectedVersionId, onPreviewVersion, onChang
   const { space } = useTheme();
   const insets = useSafeAreaInsets();
   const { paperless } = useApi();
-  const { invalidate, markVersionRead } = useAppState();
+  const { invalidate, markVersionRead } = useAppActions();
   const { showToast } = useToast();
   const versions = doc.versions ?? [];
   const rootId = doc.root_document ?? doc.id;

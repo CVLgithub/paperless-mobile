@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from 'react';
-import { View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Animated, Platform, RefreshControl, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { describeApiError } from '../api/client';
@@ -7,25 +7,27 @@ import type { PaperlessDocument } from '../api/types';
 import {
   Banner,
   Button,
+  CollapsingBar,
   ConfirmModal,
   EmptyState,
   GlassCircleButton,
   GlassSurface,
-  InsetList,
-  ScreenContainer,
-  Section,
+  NAV_BAR_HEIGHT,
+  ScreenHeader,
+  useScreenGutter,
   useToast,
 } from '../components';
 import { BackButton } from '../features/ablage/FormControls';
 import { TrashRow } from '../features/ablage/TrashRow';
 import { usePagedList } from '../features/ablage/usePagedList';
 import { plural } from '../lib/format';
-import { useAppState, useRevision } from '../state/AppStateContext';
+import { useAppActions, useRevision } from '../state/AppStateContext';
 import { useApi } from '../state/AuthContext';
 import { useTaxonomy } from '../state/TaxonomyContext';
 import { useTheme } from '../theme';
 
 const PAGE_SIZE = 50;
+const TRASH_CACHE = { cacheKey: 'trash:list', tags: ['documents'] as const, staleTimeMs: 30_000 };
 
 function goBack() {
   if (router.canGoBack()) router.back();
@@ -42,18 +44,21 @@ function restoreErrorMessage(error: unknown): string {
     : message;
 }
 
-/** `/papierkorb`: restore trashed documents or delete them for good. */
+const keyExtractor = (doc: PaperlessDocument) => String(doc.id);
+
+/** `/papierkorb`: virtualized list to restore trashed documents or delete them for good. */
 export function TrashScreen() {
   const { paperless } = useApi();
   const taxonomy = useTaxonomy();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const { showToast } = useToast();
-  const { space, radius, layout } = useTheme();
+  const { colors, space, radius, layout } = useTheme();
   const insets = useSafeAreaInsets();
+  const gutter = useScreenGutter();
   const revision = useRevision('documents');
 
   const fetchPage = useCallback((page: number, pageSize: number) => paperless.trash.list(page, pageSize), [paperless]);
-  const list = usePagedList<PaperlessDocument>(fetchPage, PAGE_SIZE, revision, 'Der Papierkorb konnte nicht geladen werden.');
+  const list = usePagedList<PaperlessDocument>(fetchPage, PAGE_SIZE, revision, 'Der Papierkorb konnte nicht geladen werden.', TRASH_CACHE);
 
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -61,35 +66,41 @@ export function TrashScreen() {
   const [pending, setPending] = useState<PendingDelete | null>(null);
 
   // ids that have left the list since they were selected no longer count
-  const selected = selectedIds.filter((id) => list.items.some((doc) => doc.id === id));
-  const stopSelecting = () => {
+  const itemIdSet = useMemo(() => new Set(list.items.map((doc) => doc.id)), [list.items]);
+  const selected = useMemo(() => selectedIds.filter((id) => itemIdSet.has(id)), [selectedIds, itemIdSet]);
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+
+  const stopSelecting = useCallback(() => {
     setSelecting(false);
     setSelectedIds([]);
-  };
+  }, []);
 
-  const afterMutation = () => {
+  const afterMutation = useCallback(() => {
     stopSelecting();
     // bumps the revision, which also reloads this list
     invalidate('documents', 'versions', 'tasks');
     void taxonomy.refresh();
-  };
+  }, [stopSelecting, invalidate, taxonomy]);
 
-  const restore = async (ids: number[]) => {
-    if (busy || ids.length === 0) return;
-    setBusy(true);
-    try {
-      await paperless.trash.restore(ids);
-      showToast(ids.length === 1 ? 'Dokument wiederhergestellt' : `${plural(ids.length, 'Dokument', 'Dokumente')} wiederhergestellt`, {
-        tone: 'success',
-      });
-      afterMutation();
-    } catch (error) {
-      showToast(restoreErrorMessage(error), { tone: 'error' });
-      void list.reload();
-    } finally {
-      setBusy(false);
-    }
-  };
+  const restore = useCallback(
+    async (ids: number[]) => {
+      if (busy || ids.length === 0) return;
+      setBusy(true);
+      try {
+        await paperless.trash.restore(ids);
+        showToast(ids.length === 1 ? 'Dokument wiederhergestellt' : `${plural(ids.length, 'Dokument', 'Dokumente')} wiederhergestellt`, {
+          tone: 'success',
+        });
+        afterMutation();
+      } catch (error) {
+        showToast(restoreErrorMessage(error), { tone: 'error' });
+        void list.reload();
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, paperless, showToast, afterMutation, list],
+  );
 
   const deleteForGood = async () => {
     if (!pending || busy) return;
@@ -114,10 +125,18 @@ export function TrashScreen() {
     }
   };
 
-  const metaFor = (doc: PaperlessDocument) =>
-    [taxonomy.correspondentById(doc.correspondent)?.name, taxonomy.documentTypeById(doc.document_type)?.name]
-      .filter(Boolean)
-      .join(' · ');
+  const onToggleRow = useCallback((id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }, []);
+  const onRestoreRow = useCallback(
+    (id: number) => {
+      void restore([id]);
+    },
+    [restore],
+  );
+  const onDeleteRow = useCallback((id: number) => {
+    setPending({ scope: 'ids', ids: [id] });
+  }, []);
 
   const allSelected = list.items.length > 0 && selected.length === list.items.length;
   const confirmTitle =
@@ -131,75 +150,156 @@ export function TrashScreen() {
       ? `Alle Dokumente im Papierkorb (${plural(list.count, 'Dokument', 'Dokumente')}) werden mit ihren Dateien und Versionen dauerhaft vom Server gelöscht. Das lässt sich nicht rückgängig machen.`
       : 'Dateien, Versionen und alle Angaben werden dauerhaft vom Server gelöscht. Das lässt sich nicht rückgängig machen.';
 
-  return (
-    <View style={{ flex: 1 }}>
-      <ScreenContainer
-        header={{
-          title: 'Papierkorb',
-          subtitle: list.loaded && !(list.error && list.items.length === 0) ? plural(list.count, 'Dokument', 'Dokumente') : undefined,
-          leading: <BackButton onPress={goBack} />,
-          trailing:
-            list.count > 0 ? (
-              selecting ? (
-                <GlassCircleButton icon="close" accessibilityLabel="Auswahl beenden" disabled={busy} onPress={stopSelecting} />
-              ) : (
-                <Button label="Leeren" icon="delete" variant="destructive" disabled={busy} onPress={() => setPending({ scope: 'all' })} />
-              )
-            ) : undefined,
-        }}
-        refreshing={list.refreshing}
-        onRefresh={() => void list.refresh()}
-        contentStyle={{ gap: space.md, paddingBottom: selecting ? layout.accessoryHeight + space.xxl : 0 }}
-      >
-        {list.error ? (
-          <Banner tone="danger" title="Laden fehlgeschlagen" message={list.error} actionLabel="Erneut versuchen" onAction={() => void list.reload()} />
-        ) : null}
-        {!list.loaded ? (
-          <EmptyState loading title="Wird geladen …" />
-        ) : list.items.length === 0 ? (
-          list.error ? null : (
-            <EmptyState icon="trash" title="Der Papierkorb ist leer" message="Gelöschte Dokumente erscheinen hier, bis sie endgültig entfernt werden." />
-          )
+  const itemCount = list.items.length;
+  const renderItem = useCallback(
+    ({ item, index }: { item: PaperlessDocument; index: number }) => {
+      const first = index === 0;
+      const last = index === itemCount - 1;
+      const meta = [taxonomy.correspondentById(item.correspondent)?.name, taxonomy.documentTypeById(item.document_type)?.name]
+        .filter(Boolean)
+        .join(' · ');
+      return (
+        <View
+          style={{
+            backgroundColor: colors.surface,
+            borderTopLeftRadius: first ? radius.card : 0,
+            borderTopRightRadius: first ? radius.card : 0,
+            borderBottomLeftRadius: last ? radius.card : 0,
+            borderBottomRightRadius: last ? radius.card : 0,
+            borderLeftWidth: StyleSheet.hairlineWidth,
+            borderRightWidth: StyleSheet.hairlineWidth,
+            borderTopWidth: first ? StyleSheet.hairlineWidth : 0,
+            borderBottomWidth: last ? StyleSheet.hairlineWidth : 0,
+            borderColor: colors.borderSubtle,
+            overflow: 'hidden',
+          }}
+        >
+          <TrashRow
+            document={item}
+            meta={meta}
+            selecting={selecting}
+            selected={selectedSet.has(item.id)}
+            disabled={busy}
+            isLast={last}
+            onToggle={onToggleRow}
+            onRestore={onRestoreRow}
+            onDelete={onDeleteRow}
+          />
+        </View>
+      );
+    },
+    [itemCount, taxonomy, colors.surface, colors.borderSubtle, radius.card, selecting, selectedSet, busy, onToggleRow, onRestoreRow, onDeleteRow],
+  );
+
+  const isIos = Platform.OS === 'ios';
+  const collapsing = Platform.OS !== 'web';
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const restOffset = isIos ? -insets.top : 0;
+  const paddingTop = collapsing ? (isIos ? NAV_BAR_HEIGHT : insets.top + NAV_BAR_HEIGHT) : space.xs;
+  const barScroll = useMemo(() => Animated.add(scrollY, -restOffset), [scrollY, restOffset]);
+  const onScroll = useMemo(
+    () => (collapsing ? Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }) : undefined),
+    [collapsing, scrollY],
+  );
+
+  const headerConfig = {
+    title: 'Papierkorb',
+    subtitle: list.loaded && !(list.error && list.items.length === 0) ? plural(list.count, 'Dokument', 'Dokumente') : undefined,
+    leading: <BackButton onPress={goBack} />,
+    trailing:
+      list.count > 0 ? (
+        selecting ? (
+          <GlassCircleButton icon="close" accessibilityLabel="Auswahl beenden" disabled={busy} onPress={stopSelecting} />
         ) : (
-          <>
-            <Banner
-              tone="info"
-              title="Hauptdokument wiederherstellen"
-              message="Versionen eines gelöschten Dokuments kommen zusammen mit ihm zurück. Stelle deshalb immer das Hauptdokument wieder her, nicht eine einzelne Version."
-            />
-            <Section
-              actionLabel={selecting ? (allSelected ? 'Keine auswählen' : 'Alle auswählen') : 'Auswählen'}
-              onActionPress={
+          <Button label="Leeren" icon="delete" variant="destructive" disabled={busy} onPress={() => setPending({ scope: 'all' })} />
+        )
+      ) : undefined,
+  };
+
+  const listHeader = (
+    <View style={{ gap: space.md, paddingBottom: list.items.length > 0 ? space.xs : 0 }}>
+      <ScreenHeader
+        title={headerConfig.title}
+        subtitle={headerConfig.subtitle}
+        trailing={collapsing ? undefined : headerConfig.trailing}
+      />
+      {list.error ? (
+        <Banner tone="danger" title="Laden fehlgeschlagen" message={list.error} actionLabel="Erneut versuchen" onAction={() => void list.reload()} />
+      ) : null}
+      {list.loaded && list.items.length > 0 ? (
+        <>
+          <Banner
+            tone="info"
+            title="Hauptdokument wiederherstellen"
+            message="Versionen eines gelöschten Dokuments kommen zusammen mit ihm zurück. Stelle deshalb immer das Hauptdokument wieder her, nicht eine einzelne Version."
+          />
+          <View style={styles.sectionAction}>
+            <Button
+              label={selecting ? (allSelected ? 'Keine auswählen' : 'Alle auswählen') : 'Auswählen'}
+              variant="plain"
+              size="small"
+              onPress={
                 selecting
                   ? () => setSelectedIds(allSelected ? [] : list.items.map((doc) => doc.id))
                   : () => setSelecting(true)
               }
-            >
-              <InsetList>
-                {list.items.map((doc, index) => (
-                  <TrashRow
-                    key={doc.id}
-                    document={doc}
-                    meta={metaFor(doc)}
-                    selecting={selecting}
-                    selected={selected.includes(doc.id)}
-                    disabled={busy}
-                    isLast={index === list.items.length - 1}
-                    onToggle={() =>
-                      setSelectedIds((prev) => (prev.includes(doc.id) ? prev.filter((id) => id !== doc.id) : [...prev, doc.id]))
-                    }
-                    onRestore={() => void restore([doc.id])}
-                    onDelete={() => setPending({ scope: 'ids', ids: [doc.id] })}
-                  />
-                ))}
-              </InsetList>
-            </Section>
-            {list.hasMore ? (
-              <Button label="Mehr laden" variant="secondary" loading={list.loadingMore} onPress={() => void list.loadMore()} />
-            ) : null}
-          </>
-        )}
-      </ScreenContainer>
+            />
+          </View>
+        </>
+      ) : null}
+    </View>
+  );
+
+  const listEmpty = !list.loaded ? (
+    <EmptyState loading title="Wird geladen …" />
+  ) : list.error ? null : (
+    <EmptyState icon="trash" title="Der Papierkorb ist leer" message="Gelöschte Dokumente erscheinen hier, bis sie endgültig entfernt werden." />
+  );
+
+  const listFooter = list.hasMore ? (
+    <View style={{ marginTop: space.md }}>
+      <Button label="Mehr laden" variant="secondary" loading={list.loadingMore} onPress={() => void list.loadMore()} />
+    </View>
+  ) : undefined;
+
+  const extraData = useMemo(() => ({ selecting, selectedSet, busy }), [selecting, selectedSet, busy]);
+
+  return (
+    <View style={[styles.flex, { backgroundColor: colors.canvas }]}>
+      <Animated.FlatList
+        data={list.loaded ? list.items : []}
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={listEmpty ?? undefined}
+        ListFooterComponent={listFooter}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        updateCellsBatchingPeriod={40}
+        extraData={extraData}
+        contentInsetAdjustmentBehavior={isIos ? 'automatic' : undefined}
+        contentContainerStyle={{
+          paddingTop,
+          paddingHorizontal: gutter,
+          paddingBottom: selecting ? layout.accessoryHeight + space.xxl * 2 : space.xxl,
+          width: '100%',
+          maxWidth: layout.maxContentWidth + gutter * 2,
+          alignSelf: 'center',
+        }}
+        refreshControl={
+          <RefreshControl
+            refreshing={list.refreshing}
+            onRefresh={() => void list.refresh()}
+            tintColor={colors.accent}
+            colors={[colors.accent]}
+            progressViewOffset={collapsing && !isIos ? insets.top + NAV_BAR_HEIGHT : undefined}
+          />
+        }
+      />
+      {collapsing ? <CollapsingBar header={headerConfig} scrollY={barScroll} gutter={gutter} /> : null}
 
       {selecting && list.items.length > 0 ? (
         <View
@@ -237,3 +337,8 @@ export function TrashScreen() {
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  sectionAction: { flexDirection: 'row', justifyContent: 'flex-end' },
+});

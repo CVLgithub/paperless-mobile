@@ -1,5 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Platform, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Platform,
+  RefreshControl,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -46,13 +54,19 @@ import { groupDocumentsByRecency } from '../lib/documentGroups';
 import { orderingParam, queryParamsFromFilterRules } from '../lib/filterRules';
 import { formatNumber } from '../lib/format';
 import { impactMedium } from '../lib/haptics';
-import { useAppState, useRevision } from '../state/AppStateContext';
-import { useApi, useAuth } from '../state/AuthContext';
+import { appResponseCache } from '../lib/responseCache';
+import { prefetchThumbnails } from '../lib/thumbnailPrefetch';
+import { useAppActions, useDocumentUnread, useRevision, useSelection } from '../state/AppStateContext';
+import { useApi, useAuth, useSessionScope } from '../state/AuthContext';
 import { useTaxonomy } from '../state/TaxonomyContext';
+import type { StudiumAssignmentBadge } from '../studium/types';
 import { useTheme } from '../theme';
 
 const PAGE_SIZE = 40;
 const VIEW_MODE_KEY = 'paperless:documents:viewMode';
+const DOC_LIST_STALE_MS = 30_000;
+const PREFETCH_AHEAD_ROWS = 4;
+const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 20, minimumViewTime: 60 };
 
 type ViewMode = 'grid' | 'list';
 type ListMode = 'all' | 'inbox';
@@ -69,6 +83,13 @@ interface PageState {
   page: number;
   hasMore: boolean;
   error: string | null;
+}
+
+interface CachedListPage {
+  docs: PaperlessDocument[];
+  count: number;
+  page: number;
+  hasMore: boolean;
 }
 
 const EMPTY_PAGE: PageState = { key: '', docs: [], count: 0, page: 0, hasMore: false, error: null };
@@ -88,6 +109,157 @@ interface RouteParams {
   [key: string]: string | undefined;
 }
 
+const keyExtractor = (item: Row) => item.key;
+
+const GroupHeaderRow = memo(function GroupHeaderRow({
+  label,
+  marginTop,
+  marginBottom,
+}: {
+  label: string;
+  marginTop: number;
+  marginBottom: number;
+}) {
+  return (
+    <Text variant="footnote" color="textSecondary" weight="600" style={[styles.groupLabel, { marginTop, marginBottom }]}>
+      {label.toUpperCase()}
+    </Text>
+  );
+});
+
+interface GridRowProps {
+  docs: PaperlessDocument[];
+  cardWidth: number;
+  cardGap: number;
+  marginBottom: number;
+  selectMode: boolean;
+  selectedMask: number;
+  unreadMask: number;
+  badges: Map<number, StudiumAssignmentBadge>;
+  onPress: (doc: PaperlessDocument) => void;
+  onLongPress: (doc: PaperlessDocument) => void;
+  onToggleSelect: (doc: PaperlessDocument) => void;
+  onPreview: (doc: PaperlessDocument) => void;
+}
+
+const DocumentGridRow = memo(
+  function DocumentGridRow({
+    docs,
+    cardWidth,
+    cardGap,
+    marginBottom,
+    selectMode,
+    selectedMask,
+    unreadMask,
+    badges,
+    onPress,
+    onLongPress,
+    onToggleSelect,
+    onPreview,
+  }: GridRowProps) {
+    return (
+      <View style={[styles.gridRow, { gap: cardGap, marginBottom }]}>
+        {docs.map((doc, idx) => (
+          <DocumentCard
+            key={doc.id}
+            doc={doc}
+            width={cardWidth}
+            badge={badges.get(doc.id)}
+            unread={(unreadMask & (1 << idx)) !== 0}
+            selectMode={selectMode}
+            selected={(selectedMask & (1 << idx)) !== 0}
+            onPress={onPress}
+            onLongPress={onLongPress}
+            onToggleSelect={onToggleSelect}
+            onPreview={onPreview}
+          />
+        ))}
+      </View>
+    );
+  },
+  (prev, next) => {
+    if (
+      prev.docs !== next.docs ||
+      prev.cardWidth !== next.cardWidth ||
+      prev.cardGap !== next.cardGap ||
+      prev.marginBottom !== next.marginBottom ||
+      prev.selectMode !== next.selectMode ||
+      prev.selectedMask !== next.selectedMask ||
+      prev.unreadMask !== next.unreadMask ||
+      prev.onPress !== next.onPress ||
+      prev.onLongPress !== next.onLongPress ||
+      prev.onToggleSelect !== next.onToggleSelect ||
+      prev.onPreview !== next.onPreview
+    ) {
+      return false;
+    }
+    if (prev.badges !== next.badges) {
+      for (const doc of next.docs) {
+        if (prev.badges.get(doc.id) !== next.badges.get(doc.id)) return false;
+      }
+    }
+    return true;
+  },
+);
+
+interface ListRowWrapperProps {
+  doc: PaperlessDocument;
+  first: boolean;
+  last: boolean;
+  surfaceColor: string;
+  cardRadius: number;
+  marginBottom: number;
+  badge?: StudiumAssignmentBadge;
+  unread: boolean;
+  selectMode: boolean;
+  selected: boolean;
+  onPress: (doc: PaperlessDocument) => void;
+  onLongPress: (doc: PaperlessDocument) => void;
+  onToggleSelect: (doc: PaperlessDocument) => void;
+}
+
+const DocumentListRowWrapper = memo(function DocumentListRowWrapper({
+  doc,
+  first,
+  last,
+  surfaceColor,
+  cardRadius,
+  marginBottom,
+  badge,
+  unread,
+  selectMode,
+  selected,
+  onPress,
+  onLongPress,
+  onToggleSelect,
+}: ListRowWrapperProps) {
+  return (
+    <View
+      style={{
+        backgroundColor: surfaceColor,
+        borderTopLeftRadius: first ? cardRadius : 0,
+        borderTopRightRadius: first ? cardRadius : 0,
+        borderBottomLeftRadius: last ? cardRadius : 0,
+        borderBottomRightRadius: last ? cardRadius : 0,
+        overflow: 'hidden',
+        marginBottom: last ? marginBottom : 0,
+      }}
+    >
+      <DocumentListRow
+        doc={doc}
+        badge={badge}
+        unread={unread}
+        selectMode={selectMode}
+        selected={selected}
+        isLast={last}
+        onPress={onPress}
+        onLongPress={onLongPress}
+        onToggleSelect={onToggleSelect}
+      />
+    </View>
+  );
+});
+
 /** Tab „Dokumente“: grid/list, quick filters, sort, saved views, infinite scroll, multi-select. */
 export function DocumentsScreen() {
   const params = useLocalSearchParams<RouteParams>();
@@ -95,19 +267,15 @@ export function DocumentsScreen() {
   const insets = useSafeAreaInsets();
   const gutter = useScreenGutter();
   const { width } = useWindowDimensions();
-  const { paperless } = useApi();
+  const api = useApi();
+  const { paperless } = api;
+  const scope = useSessionScope();
   const { uiSettings } = useAuth();
   const taxonomy = useTaxonomy();
   const { showToast } = useToast();
-  const {
-    selection,
-    startSelection,
-    toggleSelected,
-    setSelection,
-    clearSelection,
-    registerSelectionActions,
-    isDocumentUnread,
-  } = useAppState();
+  const { selection, selectedSet } = useSelection();
+  const isDocumentUnread = useDocumentUnread();
+  const { startSelection, toggleSelected, setSelection, clearSelection, registerSelectionActions } = useAppActions();
   const documentsRevision = useRevision('documents');
 
   // --- route params -> state (re-applied whenever the params change) ----------------------
@@ -152,14 +320,14 @@ export function DocumentsScreen() {
     setSortReverse(savedView.sort_field ? savedView.sort_reverse : true);
   }
 
-  const selectSavedView = (id: number | null) => {
+  const selectSavedView = useCallback((id: number | null) => {
     setSavedViewId(id);
     setPendingViewSort(id);
     if (id === null) {
       setSortField('created');
       setSortReverse(true);
     }
-  };
+  }, []);
 
   // --- view mode (persisted) ----------------------------------------------------------------
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
@@ -174,13 +342,16 @@ export function DocumentsScreen() {
       alive = false;
     };
   }, []);
-  const toggleViewMode = () => {
-    const next: ViewMode = viewMode === 'grid' ? 'list' : 'grid';
-    setViewMode(next);
-    void AsyncStorage.setItem(VIEW_MODE_KEY, next).catch(() => {});
-  };
+  const toggleViewMode = useCallback(() => {
+    setViewMode((prev) => {
+      const next: ViewMode = prev === 'grid' ? 'list' : 'grid';
+      void AsyncStorage.setItem(VIEW_MODE_KEY, next).catch(() => {});
+      return next;
+    });
+  }, []);
 
-  // --- query ------------------------------------------------------------------------------------
+  // --- query & SWR cache --------------------------------------------------------------------
+  const filtersActive = hasActiveFilters(filters);
   const query = useMemo(() => {
     const viewParams = savedView ? (queryParamsFromFilterRules(savedView.filter_rules) ?? {}) : {};
     const merged = mergeListParams(viewParams, filterQueryParams(filters));
@@ -194,10 +365,20 @@ export function DocumentsScreen() {
     };
   }, [savedView, filters, customFieldQuery, mode, sortField, sortReverse]);
   const queryKey = JSON.stringify(query);
+  const listCacheKey = `documents:list:${queryKey}`;
+  const persistDefaultList = mode === 'all' && !filtersActive && savedViewId === null && !customFieldQuery && sortField === 'created' && sortReverse;
   const waitingForView = savedViewId !== null && !savedView && !taxonomy.loaded;
   const requestKey = `${queryKey}|${documentsRevision}`;
 
-  const [result, setResult] = useState<PageState>(EMPTY_PAGE);
+  const [result, setResult] = useState<PageState>(() => {
+    if (scope) {
+      const cached = appResponseCache.peek<CachedListPage>(scope, listCacheKey);
+      if (cached) {
+        return { key: `${queryKey}|cached`, docs: cached.docs, count: cached.count, page: cached.page, hasMore: cached.hasMore, error: null };
+      }
+    }
+    return EMPTY_PAGE;
+  });
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const currentKey = useRef(requestKey);
@@ -213,11 +394,24 @@ export function DocumentsScreen() {
   useEffect(() => {
     if (waitingForView) return;
     let alive = true;
-    fetchPage(1)
-      .then((response) => {
+    const loader = async (): Promise<CachedListPage> => {
+      const response = await fetchPage(1);
+      const list = response.results ?? [];
+      return { docs: list, count: response.count ?? list.length, page: 1, hasMore: Boolean(response.next) };
+    };
+    const run = scope
+      ? appResponseCache.fetch<CachedListPage>(scope, listCacheKey, loader, {
+          staleTimeMs: DOC_LIST_STALE_MS,
+          tags: ['documents'],
+          persist: persistDefaultList,
+        })
+      : loader();
+
+    run
+      .then((pageData) => {
         if (!alive) return;
-        const docs = response.results ?? [];
-        setResult({ key: requestKey, docs, count: response.count ?? docs.length, page: 1, hasMore: Boolean(response.next), error: null });
+        setResult({ key: requestKey, ...pageData, error: null });
+        if (scope) prefetchThumbnails(api, scope, pageData.docs.slice(0, 16), 16);
       })
       .catch((error) => {
         if (!alive) return;
@@ -226,45 +420,81 @@ export function DocumentsScreen() {
     return () => {
       alive = false;
     };
-  }, [fetchPage, requestKey, waitingForView]);
+  }, [fetchPage, requestKey, waitingForView, scope, listCacheKey, persistDefaultList, api]);
 
-  const loading = result.key !== requestKey;
-  const docs = useMemo(() => (result.key.split('|')[0] === queryKey || !loading ? result.docs : []), [result, queryKey, loading]);
+  // Synchronous SWR fallback when switching filters/tabs to an already-cached queryKey
+  const cachedForQuery = scope ? appResponseCache.peek<CachedListPage>(scope, listCacheKey) : undefined;
+  const hasCurrentQueryState = result.key.split('|')[0] === queryKey;
+  const activePage = hasCurrentQueryState
+    ? result
+    : cachedForQuery
+      ? { key: `${queryKey}|cached`, ...cachedForQuery, error: null }
+      : EMPTY_PAGE;
+  const loading = result.key !== requestKey && !cachedForQuery;
+  const docs = activePage.docs;
 
-  const loadMore = async () => {
-    if (loading || loadingMore || !result.hasMore) return;
+  const loadMore = useCallback(async () => {
+    if (result.key !== requestKey || loadingMore || !activePage.hasMore) return;
     const key = result.key;
     setLoadingMore(true);
     try {
-      const response = await fetchPage(result.page + 1);
+      const response = await fetchPage(activePage.page + 1);
       if (currentKey.current !== key) return;
+      const incoming = response.results ?? [];
+      if (scope && incoming.length) prefetchThumbnails(api, scope, incoming.slice(0, 16), 16);
       setResult((prev) => {
         const seen = new Set(prev.docs.map((doc) => doc.id));
-        const more = (response.results ?? []).filter((doc) => !seen.has(doc.id));
-        return { ...prev, docs: [...prev.docs, ...more], page: prev.page + 1, hasMore: Boolean(response.next), count: response.count ?? prev.count };
+        const more = incoming.filter((doc) => !seen.has(doc.id));
+        const nextDocs = [...prev.docs, ...more];
+        const nextPage = prev.page + 1;
+        const nextHasMore = Boolean(response.next);
+        const nextCount = response.count ?? prev.count;
+        if (scope) {
+          appResponseCache.set<CachedListPage>(
+            scope,
+            listCacheKey,
+            { docs: nextDocs, count: nextCount, page: nextPage, hasMore: nextHasMore },
+            { staleTimeMs: DOC_LIST_STALE_MS, tags: ['documents'], persist: persistDefaultList },
+          );
+        }
+        return { ...prev, docs: nextDocs, page: nextPage, hasMore: nextHasMore, count: nextCount };
       });
     } catch (error) {
       showToast(describeApiError(error, 'Weitere Dokumente konnten nicht geladen werden.'), { tone: 'error' });
     } finally {
       setLoadingMore(false);
     }
-  };
+  }, [result.key, requestKey, loadingMore, activePage.hasMore, activePage.page, fetchPage, scope, api, listCacheKey, persistDefaultList, showToast]);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setRefreshing(true);
     const key = currentKey.current;
     try {
       const response = await fetchPage(1);
       if (currentKey.current !== key) return;
       const list = response.results ?? [];
-      setResult({ key, docs: list, count: response.count ?? list.length, page: 1, hasMore: Boolean(response.next), error: null });
+      const pageData: CachedListPage = {
+        docs: list,
+        count: response.count ?? list.length,
+        page: 1,
+        hasMore: Boolean(response.next),
+      };
+      if (scope) {
+        appResponseCache.set(scope, listCacheKey, pageData, {
+          staleTimeMs: DOC_LIST_STALE_MS,
+          tags: ['documents'],
+          persist: persistDefaultList,
+        });
+        prefetchThumbnails(api, scope, list.slice(0, 16), 16);
+      }
+      setResult({ key, ...pageData, error: null });
       void taxonomy.refresh();
     } catch (error) {
       showToast(describeApiError(error, 'Aktualisieren fehlgeschlagen.'), { tone: 'error' });
     } finally {
       setRefreshing(false);
     }
-  };
+  }, [fetchPage, scope, listCacheKey, persistDefaultList, api, taxonomy, showToast]);
 
   // --- Studium badges -----------------------------------------------------------------------------
   const docIds = useMemo(() => docs.map((doc) => doc.id), [docs]);
@@ -340,66 +570,104 @@ export function DocumentsScreen() {
     return out;
   }, [docs, sortField, viewMode, columns]);
 
-  const renderRow = ({ item }: { item: Row }) => {
-    if (item.type === 'header') {
-      return (
-        <Text variant="footnote" color="textSecondary" weight="600" style={[styles.groupLabel, { marginTop: space.md, marginBottom: space.sm }]}>
-          {item.label.toUpperCase()}
-        </Text>
-      );
+  // Prefetch thumbnails for rows just ahead of the visible viewport while scrolling
+  const rowsRef = useRef(rows);
+  const apiRef = useRef(api);
+  const scopeRef = useRef(scope);
+  useEffect(() => {
+    rowsRef.current = rows;
+    apiRef.current = api;
+    scopeRef.current = scope;
+  }, [rows, api, scope]);
+
+  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+    if (!viewableItems.length || !scopeRef.current) return;
+    let maxIdx = -1;
+    for (const token of viewableItems) {
+      if (typeof token.index === 'number' && token.index > maxIdx) maxIdx = token.index;
     }
-    if (item.type === 'grid') {
-      return (
-        <View style={[styles.gridRow, { gap: cardGap, marginBottom: space.lg }]}>
-          {item.docs.map((doc) => (
-            <DocumentCard
-              key={doc.id}
-              doc={doc}
-              width={cardWidth}
-              badge={badges.get(doc.id)}
-              unread={(doc.versions?.length ?? 0) > 1 && isDocumentUnread(doc)}
-              selectMode={selectMode}
-              selected={selectMode && selectedIds.includes(doc.id)}
-              onPress={onPressDoc}
-              onLongPress={onLongPressDoc}
-              onToggleSelect={onToggleDoc}
-              onPreview={onPreviewDoc}
-            />
-          ))}
-        </View>
-      );
+    if (maxIdx < 0) return;
+    const upcoming: PaperlessDocument[] = [];
+    const allRows = rowsRef.current;
+    const end = Math.min(allRows.length, maxIdx + 1 + PREFETCH_AHEAD_ROWS);
+    for (let i = maxIdx + 1; i < end; i += 1) {
+      const row = allRows[i];
+      if (row.type === 'grid') upcoming.push(...row.docs);
+      else if (row.type === 'list') upcoming.push(row.doc);
     }
-    return (
-      <View
-        style={{
-          backgroundColor: colors.surface,
-          borderTopLeftRadius: item.first ? radius.card : 0,
-          borderTopRightRadius: item.first ? radius.card : 0,
-          borderBottomLeftRadius: item.last ? radius.card : 0,
-          borderBottomRightRadius: item.last ? radius.card : 0,
-          overflow: 'hidden',
-          marginBottom: item.last ? space.sm : 0,
-        }}
-      >
-        <DocumentListRow
+    if (upcoming.length) prefetchThumbnails(apiRef.current, scopeRef.current, upcoming, 16);
+  }, []);
+
+  const renderRow = useCallback(
+    ({ item }: { item: Row }) => {
+      if (item.type === 'header') {
+        return <GroupHeaderRow label={item.label} marginTop={space.md} marginBottom={space.sm} />;
+      }
+      if (item.type === 'grid') {
+        let selectedMask = 0;
+        let unreadMask = 0;
+        for (let i = 0; i < item.docs.length; i += 1) {
+          const d = item.docs[i];
+          if (selectMode && selectedSet.has(d.id)) selectedMask |= 1 << i;
+          if ((d.versions?.length ?? 0) > 1 && isDocumentUnread(d)) unreadMask |= 1 << i;
+        }
+        return (
+          <DocumentGridRow
+            docs={item.docs}
+            cardWidth={cardWidth}
+            cardGap={cardGap}
+            marginBottom={space.lg}
+            selectMode={selectMode}
+            selectedMask={selectedMask}
+            unreadMask={unreadMask}
+            badges={badges}
+            onPress={onPressDoc}
+            onLongPress={onLongPressDoc}
+            onToggleSelect={onToggleDoc}
+            onPreview={onPreviewDoc}
+          />
+        );
+      }
+      return (
+        <DocumentListRowWrapper
           doc={item.doc}
+          first={item.first}
+          last={item.last}
+          surfaceColor={colors.surface}
+          cardRadius={radius.card}
+          marginBottom={space.sm}
           badge={badges.get(item.doc.id)}
           unread={(item.doc.versions?.length ?? 0) > 1 && isDocumentUnread(item.doc)}
           selectMode={selectMode}
-          selected={selectMode && selectedIds.includes(item.doc.id)}
-          isLast={item.last}
+          selected={selectMode && selectedSet.has(item.doc.id)}
           onPress={onPressDoc}
           onLongPress={onLongPressDoc}
           onToggleSelect={onToggleDoc}
         />
-      </View>
-    );
-  };
+      );
+    },
+    [
+      space.md,
+      space.sm,
+      space.lg,
+      cardWidth,
+      cardGap,
+      colors.surface,
+      radius.card,
+      selectMode,
+      selectedSet,
+      isDocumentUnread,
+      badges,
+      onPressDoc,
+      onLongPressDoc,
+      onToggleDoc,
+      onPreviewDoc,
+    ],
+  );
 
   // --- header ------------------------------------------------------------------------------------------
   const title = mode === 'inbox' ? 'Posteingang' : (savedView?.name ?? 'Dokumente');
-  const subtitle = loading && !docs.length ? 'Wird geladen …' : result.count === 1 ? '1 Dokument' : `${formatNumber(result.count)} Dokumente`;
-  const filtersActive = hasActiveFilters(filters);
+  const subtitle = loading && !docs.length ? 'Wird geladen …' : activePage.count === 1 ? '1 Dokument' : `${formatNumber(activePage.count)} Dokumente`;
   const savedViews = useMemo(() => {
     const byId = new Map(taxonomy.saved_views.map((view) => [view.id, view]));
     return orderedSavedViewIds(uiSettings?.settings, taxonomy.saved_views.map((view) => view.id))
@@ -473,7 +741,7 @@ export function DocumentsScreen() {
   const empty =
     loading || waitingForView ? (
       <EmptyState loading title="Dokumente werden geladen …" />
-    ) : result.error ? null : (
+    ) : result.error && result.key === requestKey ? null : (
       <EmptyState
         icon={mode === 'inbox' ? 'inbox' : 'documents'}
         title={mode === 'inbox' ? 'Posteingang ist leer' : 'Keine Dokumente'}
@@ -496,20 +764,34 @@ export function DocumentsScreen() {
     () => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }),
     [scrollY],
   );
+  const extraData = useMemo(
+    () => ({ selectedSet, selectMode, badges, cardWidth, isDocumentUnread }),
+    [selectedSet, selectMode, badges, cardWidth, isDocumentUnread],
+  );
+
+  const handleEndReached = useCallback(() => {
+    void loadMore();
+  }, [loadMore]);
 
   return (
     <View style={[styles.flex, { backgroundColor: colors.canvas }]}>
       <Animated.FlatList
         data={rows}
-        keyExtractor={(item) => item.key}
+        keyExtractor={keyExtractor}
         renderItem={renderRow}
         ListHeaderComponent={header}
         ListEmptyComponent={empty ?? undefined}
         ListFooterComponent={loadingMore ? <ActivityIndicator style={{ marginVertical: space.lg }} color={colors.textSecondary} /> : undefined}
-        onEndReached={() => void loadMore()}
+        onEndReached={handleEndReached}
         onEndReachedThreshold={0.6}
         onScroll={onScroll}
         scrollEventThrottle={16}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={VIEWABILITY_CONFIG}
+        initialNumToRender={viewMode === 'grid' ? 6 : 12}
+        maxToRenderPerBatch={viewMode === 'grid' ? 6 : 12}
+        windowSize={7}
+        updateCellsBatchingPeriod={40}
         contentInsetAdjustmentBehavior={isIos ? 'automatic' : undefined}
         contentContainerStyle={{
           paddingTop: isIos ? NAV_BAR_HEIGHT : insets.top + NAV_BAR_HEIGHT,
@@ -526,7 +808,7 @@ export function DocumentsScreen() {
             progressViewOffset={isIos ? undefined : insets.top + NAV_BAR_HEIGHT}
           />
         }
-        extraData={[selectedIds, selectMode, badges, cardWidth]}
+        extraData={extraData}
         removeClippedSubviews={false}
       />
       <CollapsingBar header={{ title, trailing }} scrollY={barScroll} gutter={gutter} />

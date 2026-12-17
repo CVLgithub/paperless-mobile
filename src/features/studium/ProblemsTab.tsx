@@ -13,7 +13,7 @@ import {
   type StudiumProblemItem,
 } from '../../studium/types';
 import { activeHints, eventDate, eventLongLabel, eventTitle, formatTimeRange, formatWeekdayDate } from '../../studium/utils';
-import { useAppState, useRevision } from '../../state/AppStateContext';
+import { useAppActions, useRevision } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { useBulkRename, useBulkReset } from './BulkDialogs';
@@ -25,12 +25,16 @@ import { Card, HintChip, InlineState, LinkText, Row, WrapButton } from './ui';
 import { useAsyncData } from './useAsyncData';
 
 const EMPTY_ITEMS: StudiumProblemItem[] = [];
+const PROBLEMS_CACHE = { cacheKey: 'studium:problems', staleTimeMs: 30_000, tags: ['studium'] as const, persist: true };
+const PENDING_CACHE = { cacheKey: 'studium:pendingEvents', staleTimeMs: 30_000, tags: ['studium'] as const, persist: true };
+const DISMISSED_CACHE = { cacheKey: 'studium:dismissedHints', staleTimeMs: 60_000, tags: ['studium'] as const };
+const MANUAL_CACHE = { cacheKey: 'studium:manualAssignments', staleTimeMs: 60_000, tags: ['studium'] as const };
 
 /** "Probleme": real problems, hints and manual assignments. */
 export function ProblemsTab() {
   const api = useApi();
   const toast = useToast();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const revision = useRevision('studium');
   const { level2, isStaff } = useStudiumGate();
   const { colors, space } = useTheme();
@@ -45,26 +49,26 @@ export function ProblemsTab() {
     void revision;
     return api.studium.problems();
   }, [api, revision]);
-  const problems = useAsyncData(loadProblems, 'Die Probleme konnten nicht geladen werden.');
+  const problems = useAsyncData(loadProblems, 'Die Probleme konnten nicht geladen werden.', PROBLEMS_CACHE);
 
   const loadPending = useCallback(() => {
     void revision;
     return api.studium.pendingEvents().catch(() => [] as StudiumEvent[]);
   }, [api, revision]);
-  const pending = useAsyncData(loadPending);
+  const pending = useAsyncData(loadPending, 'Laden fehlgeschlagen.', PENDING_CACHE);
 
   const loadDismissed = useCallback(() => {
     void revision;
     // level 2 only: older servers would list every problem
     return level2 ? api.studium.dismissedHints().catch(() => EMPTY_ITEMS) : Promise.resolve(EMPTY_ITEMS);
   }, [api, level2, revision]);
-  const dismissed = useAsyncData(loadDismissed);
+  const dismissed = useAsyncData(loadDismissed, 'Laden fehlgeschlagen.', level2 ? DISMISSED_CACHE : undefined);
 
   const loadManual = useCallback(() => {
     void revision;
     return level2 ? api.studium.manualAssignments() : Promise.resolve([] as StudiumManualAssignment[]);
   }, [api, level2, revision]);
-  const manual = useAsyncData(loadManual, 'Die manuellen Zuordnungen konnten nicht geladen werden.');
+  const manual = useAsyncData(loadManual, 'Die manuellen Zuordnungen konnten nicht geladen werden.', level2 ? MANUAL_CACHE : undefined);
 
   const items = problems.data ?? EMPTY_ITEMS;
   const loadSuggestionMap = useCallback(
@@ -88,9 +92,15 @@ export function ProblemsTab() {
     [viewingDismissed, dismissedItems, tab, split],
   );
   const manualGroups = useMemo(() => groupProblemsByModule(manualItems), [manualItems]);
-  const outdatedTitles = items.filter((item) => activeHints(item).includes('title_number') && !!item.event);
-  const sameCount = manualItems.filter((item) => item.same).length;
-  const docIds = (tab === 'manual' ? manualGroups : groups).flatMap((g) => g.items.map((i) => i.document.id));
+  const outdatedTitles = useMemo(
+    () => items.filter((item) => activeHints(item).includes('title_number') && !!item.event),
+    [items],
+  );
+  const sameCount = useMemo(() => manualItems.filter((item) => item.same).length, [manualItems]);
+  const docIds = useMemo(
+    () => (tab === 'manual' ? manualGroups : groups).flatMap((g) => g.items.map((i) => i.document.id)),
+    [tab, manualGroups, groups],
+  );
 
   const bulkRename = useBulkRename();
   const bulkReset = useBulkReset();

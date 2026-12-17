@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { describeApiError } from '../../api/client';
 import { Icon, Text, type ToastContextValue } from '../../components';
 import type { StudiumDocumentAssignment } from '../../studium/types';
-import { useAppState } from '../../state/AppStateContext';
+import { useAppActions } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { CardModal } from './ui';
@@ -106,7 +106,7 @@ export function useAssignFlow({
   onDone: (outcome: AssignOutcome) => void;
 }) {
   const api = useApi();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const [question, setQuestion] = useState<Question | null>(null);
   const [busy, setBusy] = useState<'preview' | RenameChoice | null>(null);
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Icon, Text } from '../../components';
 import { STUDIUM_ATTENDANCE_LABELS, type StudiumEvent } from '../../studium/types';
@@ -12,7 +12,7 @@ import { ColorDot, DocTypeChip, Row, StatusChip } from './ui';
  * One event of the "Termine" list: title, date, status (with the quick done
  * action), attendance picker and the linked documents. Tap opens the panel.
  */
-export function EventRow({
+export const EventRow = memo(function EventRow({
   event,
   busy,
   onSetDone,
@@ -20,8 +20,8 @@ export function EventRow({
 }: {
   event: StudiumEvent;
   busy: boolean;
-  onSetDone: (done: boolean) => void;
-  onPickAttendance: () => void;
+  onSetDone: (event: StudiumEvent, done: boolean) => void;
+  onPickAttendance: (event: StudiumEvent) => void;
 }) {
   const { colors, space, radius, motion } = useTheme();
   const title = eventTitle(event);
@@ -67,7 +67,7 @@ export function EventRow({
         <StatusChip status={event.status} />
         {event.status === 'gap' || event.status === 'done' ? (
           <Pressable
-            onPress={() => onSetDone(event.status === 'gap')}
+            onPress={() => onSetDone(event, event.status === 'gap')}
             disabled={busy}
             hitSlop={8}
             accessibilityRole="button"
@@ -91,7 +91,7 @@ export function EventRow({
           </Text>
         ) : (
           <Pressable
-            onPress={onPickAttendance}
+            onPress={() => onPickAttendance(event)}
             disabled={busy}
             hitSlop={6}
             accessibilityRole="button"
@@ -143,7 +143,7 @@ export function EventRow({
       ) : null}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },

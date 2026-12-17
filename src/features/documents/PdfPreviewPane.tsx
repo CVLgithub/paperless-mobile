@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { Image } from 'expo-image';
 import { WebView } from 'react-native-webview';
 import * as Sharing from 'expo-sharing';
-import { Paths } from 'expo-file-system';
 import { EmptyState, GlassPill, SegmentedControl, Text } from '../../components';
 import { describeApiError } from '../../api/client';
 import type { PaperlessDocument } from '../../api/types';
-import { useApi } from '../../state/AuthContext';
+import { getOrDownloadPreview, peekCachedPreviewUri, previewCacheRootUri } from '../../lib/fileCache';
+import { useApi, useSessionScope } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { PickerSheet } from './PickerSheet';
 import { versionDisplayLabel } from './versionLabels';
@@ -23,15 +24,24 @@ function extensionOf(name: string | null | undefined): string {
   return match ? match[1].toLowerCase() : 'pdf';
 }
 
+function revisionFor(doc: PaperlessDocument, versionId: number | null): string {
+  if (versionId !== null) {
+    const matched = (doc.versions ?? []).find((v) => v.id === versionId);
+    if (matched) return matched.checksum || matched.added || String(matched.id);
+  }
+  return doc.versions?.[0]?.checksum || doc.checksum || doc.modified || '';
+}
+
 /**
- * Preview of the archived (or original) file: downloaded with the session
- * token into the cache and shown in WKWebView (native PDF rendering with
- * pinch zoom). Images are shown directly. Share opens the system sheet
- * (QuickLook, Files, AirDrop …).
+ * Preview of the archived (or original) file: cached on disk with LRU eviction
+ * per `(account, docId, version, mode, revision)` and shown in WKWebView
+ * (native PDF rendering with pinch zoom). Images use `expo-image` memory+disk
+ * caching. Share opens the system sheet (QuickLook, Files, AirDrop …).
  */
 export function PdfPreviewPane({ doc, versionId, onVersionChange }: PdfPreviewPaneProps) {
   const { colors, space } = useTheme();
   const { client } = useApi();
+  const scope = useSessionScope();
   const versions = useMemo(() => doc.versions ?? [], [doc.versions]);
   const hasArchive = doc.archived_file_name !== null && doc.archived_file_name !== undefined && doc.archived_file_name !== '';
   const isImage = (doc.mime_type ?? '').startsWith('image/');
@@ -41,19 +51,33 @@ export function PdfPreviewPane({ doc, versionId, onVersionChange }: PdfPreviewPa
   const useOriginal = original || !hasArchive;
   const showImage = isImage && useOriginal;
 
-  const query = useMemo(
-    () => ({ original: useOriginal ? 'true' : undefined, version: versionId ?? undefined }),
-    [useOriginal, versionId],
+  const revision = revisionFor(doc, versionId);
+  const extension = useOriginal ? extensionOf(doc.original_file_name) : 'pdf';
+  const cacheOptions = useMemo(
+    () => ({ versionId, original: useOriginal, revision, extension }),
+    [versionId, useOriginal, revision, extension],
   );
-  const key = `${doc.id}|${versionId ?? ''}|${useOriginal ? 'o' : 'a'}|${nonce}`;
-  const filename = `vorschau-${doc.id}${versionId ? `-v${versionId}` : ''}${useOriginal ? '-original' : ''}.${useOriginal ? extensionOf(doc.original_file_name) : 'pdf'}`;
-  const [file, setFile] = useState<{ key: string; uri: string | null; error: string | null }>({ key: '', uri: null, error: null });
+  const query = useMemo(
+    () => ({
+      original: useOriginal ? 'true' : undefined,
+      version: versionId ?? undefined,
+      v: revision || undefined,
+    }),
+    [useOriginal, versionId, revision],
+  );
+  const key = `${scope}|${doc.id}|${versionId ?? ''}|${useOriginal ? 'o' : 'a'}|${revision}|${nonce}`;
+
+  // Synchronous disk-cache lookup: instant render when reopening or switching detail tabs.
+  const cachedUri = !showImage && nonce === 0 ? peekCachedPreviewUri(scope, doc.id, cacheOptions) : null;
+  const [file, setFile] = useState<{ key: string; uri: string | null; error: string | null }>(() =>
+    cachedUri ? { key, uri: cachedUri, error: null } : { key: '', uri: null, error: null },
+  );
 
   useEffect(() => {
     if (showImage) return;
+    if (nonce === 0 && cachedUri) return;
     let alive = true;
-    client
-      .downloadToCache(`/api/documents/${doc.id}/preview/`, filename, query)
+    getOrDownloadPreview(client, scope, doc.id, { ...cacheOptions, force: nonce > 0 })
       .then((uri) => {
         if (alive) setFile({ key, uri, error: null });
       })
@@ -63,7 +87,7 @@ export function PdfPreviewPane({ doc, versionId, onVersionChange }: PdfPreviewPa
     return () => {
       alive = false;
     };
-  }, [client, doc.id, filename, query, key, showImage]);
+  }, [client, scope, doc.id, cacheOptions, key, showImage, nonce, cachedUri]);
 
   const imageSource = useMemo(() => {
     if (!showImage) return null;
@@ -74,8 +98,11 @@ export function PdfPreviewPane({ doc, versionId, onVersionChange }: PdfPreviewPa
     }
   }, [client, doc.id, query, showImage]);
 
-  const ready = file.key === key;
+  const resolvedUri = file.key === key ? file.uri : cachedUri;
+  const resolvedError = file.key === key ? file.error : null;
+  const ready = resolvedUri !== null || resolvedError !== null;
   const [shareError, setShareError] = useState<string | null>(null);
+
   const share = async () => {
     setShareError(null);
     try {
@@ -83,7 +110,7 @@ export function PdfPreviewPane({ doc, versionId, onVersionChange }: PdfPreviewPa
         setShareError('Teilen ist auf diesem Gerät nicht verfügbar.');
         return;
       }
-      const uri = ready && file.uri ? file.uri : await client.downloadToCache(`/api/documents/${doc.id}/preview/`, filename, query);
+      const uri = resolvedUri ?? (await getOrDownloadPreview(client, scope, doc.id, cacheOptions));
       await Sharing.shareAsync(uri, {
         mimeType: useOriginal ? (doc.mime_type ?? undefined) : 'application/pdf',
         UTI: useOriginal ? undefined : 'com.adobe.pdf',
@@ -133,7 +160,13 @@ export function PdfPreviewPane({ doc, versionId, onVersionChange }: PdfPreviewPa
             minimumZoomScale={1}
             centerContent
           >
-            <Image source={imageSource} style={styles.image} resizeMode="contain" accessibilityLabel={doc.title} />
+            <Image
+              source={imageSource}
+              cachePolicy="memory-disk"
+              contentFit="contain"
+              style={styles.image}
+              accessibilityLabel={doc.title}
+            />
           </ScrollView>
         ) : !ready ? (
           <View style={[styles.flex, styles.center]}>
@@ -142,21 +175,21 @@ export function PdfPreviewPane({ doc, versionId, onVersionChange }: PdfPreviewPa
               Vorschau wird geladen …
             </Text>
           </View>
-        ) : file.error || !file.uri ? (
+        ) : resolvedError || !resolvedUri ? (
           <EmptyState
             icon="error"
             title="Keine Vorschau"
-            message={file.error ?? undefined}
+            message={resolvedError ?? undefined}
             actionLabel="Erneut versuchen"
             onAction={() => setNonce((n) => n + 1)}
           />
         ) : (
           <WebView
-            key={file.uri}
-            source={{ uri: file.uri }}
+            key={resolvedUri}
+            source={{ uri: resolvedUri }}
             originWhitelist={['*']}
             allowFileAccess
-            allowingReadAccessToURL={Paths.cache.uri}
+            allowingReadAccessToURL={previewCacheRootUri()}
             style={[styles.flex, { backgroundColor: colors.viewerCanvas }]}
             containerStyle={{ backgroundColor: colors.viewerCanvas }}
             startInLoadingState
@@ -165,7 +198,7 @@ export function PdfPreviewPane({ doc, versionId, onVersionChange }: PdfPreviewPa
                 <ActivityIndicator color={colors.textSecondary} />
               </View>
             )}
-            onError={() => setFile((prev) => ({ ...prev, uri: null, error: 'Die Datei kann hier nicht angezeigt werden. Über „Teilen“ öffnen.' }))}
+            onError={() => setFile({ key, uri: null, error: 'Die Datei kann hier nicht angezeigt werden. Über „Teilen“ öffnen.' })}
           />
         )}
       </View>

@@ -5,8 +5,9 @@ import { Button, EmptyState, Icon, SegmentedControl, StatusBadge, Text, TextFiel
 import { describeApiError } from '../../api/client';
 import type { DocumentNote, NoteFormat } from '../../api/types';
 import { formatDateTime } from '../../lib/format';
-import { useAppState } from '../../state/AppStateContext';
-import { useApi } from '../../state/AuthContext';
+import { appResponseCache } from '../../lib/responseCache';
+import { useAppActions } from '../../state/AppStateContext';
+import { useApi, useSessionScope } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 
 function noteAuthor(note: DocumentNote): string {
@@ -22,9 +23,13 @@ export function NotesPane({ documentId }: { documentId: number }) {
   const { colors, space, radius } = useTheme();
   const insets = useSafeAreaInsets();
   const { client, paperless } = useApi();
-  const { invalidate } = useAppState();
+  const scope = useSessionScope();
+  const { invalidate } = useAppActions();
   const { showToast } = useToast();
-  const [notes, setNotes] = useState<DocumentNote[] | null>(null);
+  const cacheKey = `document:notes:${documentId}`;
+  const [notes, setNotes] = useState<DocumentNote[] | null>(() =>
+    scope ? (appResponseCache.peek<DocumentNote[]>(scope, cacheKey) ?? null) : null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [format, setFormat] = useState<NoteFormat>('plain');
@@ -33,8 +38,15 @@ export function NotesPane({ documentId }: { documentId: number }) {
 
   useEffect(() => {
     let alive = true;
-    paperless.documents.notes
-      .list(documentId)
+    const loader = () => paperless.documents.notes.list(documentId);
+    (scope
+      ? appResponseCache.fetch(scope, cacheKey, loader, {
+          staleTimeMs: 30_000,
+          tags: ['documents', `document:${documentId}`],
+          force: nonce > 0,
+        })
+      : loader()
+    )
       .then((list) => {
         if (!alive) return;
         setNotes(Array.isArray(list) ? list : []);
@@ -46,7 +58,7 @@ export function NotesPane({ documentId }: { documentId: number }) {
     return () => {
       alive = false;
     };
-  }, [paperless, documentId, nonce]);
+  }, [paperless, documentId, nonce, scope, cacheKey]);
 
   const add = async () => {
     const text = draft.trim();
@@ -57,7 +69,9 @@ export function NotesPane({ documentId }: { documentId: number }) {
         format === 'plain'
           ? await paperless.documents.notes.add(documentId, text)
           : await client.post<DocumentNote[]>(`/api/documents/${documentId}/notes/`, { note: text, format });
-      setNotes(Array.isArray(list) ? list : notes);
+      const nextList = Array.isArray(list) ? list : (notes ?? []);
+      setNotes(nextList);
+      if (scope) appResponseCache.set(scope, cacheKey, nextList, { staleTimeMs: 30_000, tags: ['documents', `document:${documentId}`] });
       setDraft('');
       invalidate('documents');
       showToast('Notiz hinzugefügt', { tone: 'success' });
@@ -77,7 +91,9 @@ export function NotesPane({ documentId }: { documentId: number }) {
         onPress: async () => {
           try {
             const list = await paperless.documents.notes.delete(documentId, note.id);
-            setNotes(Array.isArray(list) ? list : (notes ?? []).filter((n) => n.id !== note.id));
+            const nextList = Array.isArray(list) ? list : (notes ?? []).filter((n) => n.id !== note.id);
+            setNotes(nextList);
+            if (scope) appResponseCache.set(scope, cacheKey, nextList, { staleTimeMs: 30_000, tags: ['documents', `document:${documentId}`] });
             invalidate('documents');
           } catch (e) {
             showToast(describeApiError(e, 'Die Notiz konnte nicht gelöscht werden.'), { tone: 'error' });

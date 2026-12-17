@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { PaperlessDocument } from '../../api/types';
 import { Button, DocumentThumbnail, Icon, StatusBadge, Text } from '../../components';
@@ -14,12 +14,22 @@ export interface TrashRowProps {
   selected: boolean;
   disabled: boolean;
   isLast: boolean;
-  onToggle: () => void;
-  onRestore: () => void;
-  onDelete: () => void;
+  onToggle: (id: number) => void;
+  onRestore: (id: number) => void;
+  onDelete: (id: number) => void;
 }
 
-export function TrashRow({ document, meta, selecting, selected, disabled, isLast, onToggle, onRestore, onDelete }: TrashRowProps) {
+export const TrashRow = memo(function TrashRow({
+  document,
+  meta,
+  selecting,
+  selected,
+  disabled,
+  isLast,
+  onToggle,
+  onRestore,
+  onDelete,
+}: TrashRowProps) {
   const { colors, space, layout } = useTheme();
   const title = document.title || document.original_file_name || `Dokument #${document.id}`;
   const content = (
@@ -35,7 +45,7 @@ export function TrashRow({ document, meta, selecting, selected, disabled, isLast
           <Icon name={selected ? 'checkCircle' : 'unselected'} size={24} color={selected ? 'accent' : 'textTertiary'} />
         </View>
       ) : null}
-      <DocumentThumbnail documentId={document.id} width={56} />
+      <DocumentThumbnail documentId={document.id} cacheKey={document.modified} width={56} />
       <View style={[styles.body, { gap: layout.textStackGap }]}>
         <Text variant="subheadline" weight="600" numberOfLines={2}>
           {title}
@@ -53,8 +63,8 @@ export function TrashRow({ document, meta, selecting, selected, disabled, isLast
         {document.root_document ? <StatusBadge label="Version" /> : null}
         {!selecting ? (
           <View style={[styles.actions, { gap: space.xs, marginTop: space.xxs }]}>
-            <Button label="Wiederherstellen" icon="restore" variant="soft" size="small" disabled={disabled} onPress={onRestore} />
-            <Button label="Endgültig löschen" variant="destructive" size="small" disabled={disabled} onPress={onDelete} />
+            <Button label="Wiederherstellen" icon="restore" variant="soft" size="small" disabled={disabled} onPress={() => onRestore(document.id)} />
+            <Button label="Endgültig löschen" variant="destructive" size="small" disabled={disabled} onPress={() => onDelete(document.id)} />
           </View>
         ) : null}
       </View>
@@ -66,7 +76,7 @@ export function TrashRow({ document, meta, selecting, selected, disabled, isLast
     <Pressable
       onPress={() => {
         selection();
-        onToggle();
+        onToggle(document.id);
       }}
       disabled={disabled}
       accessibilityRole="checkbox"
@@ -76,7 +86,7 @@ export function TrashRow({ document, meta, selecting, selected, disabled, isLast
       {content}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start' },

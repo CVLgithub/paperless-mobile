@@ -27,7 +27,7 @@ import { PickerSheet } from '../features/documents/PickerSheet';
 import { usePickerItems } from '../features/documents/usePickerItems';
 import { formatBytes, parseDateKey, toDateKey } from '../lib/format';
 import { impactLight } from '../lib/haptics';
-import { useAppState } from '../state/AppStateContext';
+import { useAppActions } from '../state/AppStateContext';
 import { useApi } from '../state/AuthContext';
 import { useTaxonomy } from '../state/TaxonomyContext';
 import { useTheme } from '../theme';
@@ -71,7 +71,7 @@ function UploadSheet({ rootToast }: { rootToast: ToastContextValue }) {
   const params = useLocalSearchParams<{ versionForDocId?: string }>();
   const versionForDocId = parseIdParam(params.versionForDocId);
   const { paperless } = useApi();
-  const { startUpload, startVersionUpload } = useAppState();
+  const { startUpload, startVersionUpload } = useAppActions();
   const { showToast } = useToast();
   const taxonomy = useTaxonomy();
   const items = usePickerItems();

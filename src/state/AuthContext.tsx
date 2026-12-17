@@ -1,9 +1,16 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ApiClient, type ApiSession } from '../api/client';
 import { createPaperlessApi, obtainToken, type PaperlessApi } from '../api/paperless';
 import { createStudiumApi, STUDIUM_API_UNKNOWN, type StudiumApi, type StudiumApiState } from '../api/studium';
 import type { UiSettings } from '../api/types';
 import { clearSession, loadLastServer, loadSession, saveSession, type StoredSession } from '../lib/authStorage';
+import { clearPreviewCache } from '../lib/fileCache';
+import { appResponseCache, cacheScopeKey } from '../lib/responseCache';
+import { appStudiumBadgeCache } from '../lib/studiumBadgeCache';
+import { resetThumbnailPrefetch } from '../lib/thumbnailPrefetch';
+
+appResponseCache.bindStorage(AsyncStorage);
 
 export type AuthStatus = 'loading' | 'signedOut' | 'signedIn';
 
@@ -16,6 +23,8 @@ export interface ApiBundle {
 export interface AuthContextValue {
   status: AuthStatus;
   session: StoredSession | null;
+  /** Stable cache namespace for the signed-in account (`serverUrl|username`), or `''` when signed out. */
+  sessionScope: string;
   /** `GET /api/ui_settings/` of the signed in user */
   uiSettings: UiSettings | null;
   /** last server/user for the login form */
@@ -34,6 +43,13 @@ export interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+/** Split context so `useApi()` consumers (e.g. DocumentThumbnail) never re-render on uiSettings/studiumApiState updates. */
+const ApiContext = createContext<ApiBundle | null>(null);
+/** Split context for the current account cache scope (`serverUrl|username`). */
+const SessionScopeContext = createContext<string>('');
+
+const UI_SETTINGS_CACHE_KEY = 'ui_settings';
+const UI_SETTINGS_STALE_MS = 5 * 60_000;
 
 /**
  * Session of the API client. Module level (the app has exactly one
@@ -61,9 +77,16 @@ export function useAuth(): AuthContextValue {
   return value;
 }
 
-/** API functions of the current session (stable per session). */
+/** API functions of the current session (stable per session; isolated from uiSettings/studiumApiState re-renders). */
 export function useApi(): ApiBundle {
-  return useAuth().api;
+  const value = useContext(ApiContext);
+  if (!value) throw new Error('useApi() außerhalb von <AuthProvider>.');
+  return value;
+}
+
+/** Stable account cache scope (`serverUrl|username`, or `''` when signed out). */
+export function useSessionScope(): string {
+  return useContext(SessionScopeContext);
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -73,6 +96,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [lastServer, setLastServer] = useState<{ serverUrl: string; username: string } | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [studiumApiState, setStudiumApiState] = useState<StudiumApiState>(STUDIUM_API_UNKNOWN);
+
+  const sessionScope = useMemo(
+    () => (status === 'signedIn' && session ? cacheScopeKey(session.serverUrl, session.username) : ''),
+    [status, session],
+  );
+  const sessionScopeRef = useRef(sessionScope);
+  useEffect(() => {
+    sessionScopeRef.current = sessionScope;
+  }, [sessionScope]);
 
   const client = sharedClient;
   const paperless = useMemo(() => createPaperlessApi(client), [client]);
@@ -90,7 +122,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(
     async (expired: boolean) => {
+      const prevScope = sessionScopeRef.current;
       await clearSession();
+      if (prevScope) {
+        await appResponseCache.clearScope(prevScope);
+        appStudiumBadgeCache.clearScope(prevScope);
+      } else {
+        appResponseCache.clearMemory();
+        appStudiumBadgeCache.clearAll();
+      }
+      clearPreviewCache();
+      resetThumbnailPrefetch(true);
       activate(null);
       setSession(null);
       setUiSettings(null);
@@ -108,8 +150,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [signOut]);
 
-  // Restore the stored session on launch. The token is checked in the
-  // background: offline launches keep working with cached screens.
+  // Restore the stored session on launch and hydrate its persisted SWR snapshot
+  // before rendering the signed-in tabs so cold start renders cached content immediately.
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -120,11 +162,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStatus('signedOut');
         return;
       }
+      const scope = cacheScopeKey(stored.serverUrl, stored.username);
+      await appResponseCache.hydrateScope(scope);
+      if (!mounted) return;
+      const cachedSettings = appResponseCache.peek<UiSettings>(scope, UI_SETTINGS_CACHE_KEY) ?? null;
       activate({ serverUrl: stored.serverUrl, token: stored.token });
       setSession(stored);
+      if (cachedSettings) setUiSettings(cachedSettings);
       setStatus('signedIn');
       try {
-        const settings = await paperless.uiSettings.get();
+        const settings = await appResponseCache.fetch(scope, UI_SETTINGS_CACHE_KEY, () => paperless.uiSettings.get(), {
+          staleTimeMs: UI_SETTINGS_STALE_MS,
+          tags: ['ui_settings'],
+          persist: true,
+          force: true,
+        });
         if (mounted) setUiSettings(settings);
       } catch {
         // offline or server down; a 401 signs out via onUnauthorized
@@ -153,6 +205,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         token,
         createdAt: new Date().toISOString(),
       };
+      const scope = cacheScopeKey(stored.serverUrl, stored.username);
+      await appResponseCache.hydrateScope(scope);
+      if (settings) {
+        appResponseCache.set(scope, UI_SETTINGS_CACHE_KEY, settings, {
+          staleTimeMs: UI_SETTINGS_STALE_MS,
+          tags: ['ui_settings'],
+          persist: true,
+        });
+      }
       await saveSession(stored);
       activate({ serverUrl: base, token });
       setSessionExpired(false);
@@ -167,7 +228,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => signOut(false), [signOut]);
 
   const reloadUiSettings = useCallback(async () => {
-    setUiSettings(await paperless.uiSettings.get());
+    const scope = sessionScopeRef.current;
+    const next = scope
+      ? await appResponseCache.fetch(scope, UI_SETTINGS_CACHE_KEY, () => paperless.uiSettings.get(), {
+          staleTimeMs: UI_SETTINGS_STALE_MS,
+          tags: ['ui_settings'],
+          persist: true,
+          force: true,
+        })
+      : await paperless.uiSettings.get();
+    setUiSettings(next);
   }, [paperless]);
 
   const can = useCallback(
@@ -184,6 +254,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       status,
       session,
+      sessionScope,
       uiSettings,
       lastServer,
       sessionExpired,
@@ -194,8 +265,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       reloadUiSettings,
       can,
     }),
-    [status, session, uiSettings, lastServer, sessionExpired, studiumApiState, api, login, logout, reloadUiSettings, can],
+    [status, session, sessionScope, uiSettings, lastServer, sessionExpired, studiumApiState, api, login, logout, reloadUiSettings, can],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <ApiContext.Provider value={api}>
+      <SessionScopeContext.Provider value={sessionScope}>
+        <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+      </SessionScopeContext.Provider>
+    </ApiContext.Provider>
+  );
 }

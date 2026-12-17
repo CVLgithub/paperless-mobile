@@ -16,7 +16,7 @@ import {
 import { formatRelative } from '../lib/format';
 import { impactLight } from '../lib/haptics';
 import type { VersionInboxItem } from '../lib/versionInbox';
-import { useAppState } from '../state/AppStateContext';
+import { useAppActions, useVersionInbox } from '../state/AppStateContext';
 import { useTheme } from '../theme';
 import { mixHex } from '../theme/colorUtils';
 
@@ -24,15 +24,8 @@ import { mixHex } from '../theme/colorUtils';
 export function VersionInboxScreen() {
   const { colors, space, radius } = useTheme();
   const { showToast } = useToast();
-  const {
-    versionInbox,
-    versionInboxUnread,
-    versionInboxLoading,
-    versionInboxError,
-    refreshVersionInbox,
-    markVersionRead,
-    markAllVersionsRead,
-  } = useAppState();
+  const { versionInbox, versionInboxUnread, versionInboxLoading, versionInboxError } = useVersionInbox();
+  const { refreshVersionInbox, markVersionRead, markAllVersionsRead } = useAppActions();
 
   const handleOpen = useCallback(
     (item: VersionInboxItem) => {

@@ -4,7 +4,7 @@ import { DocumentThumbnail, Icon, Text, usePressFeedback } from '../../component
 import type { PaperlessDocument } from '../../api/types';
 import { formatDate } from '../../lib/format';
 import { impactLight } from '../../lib/haptics';
-import { useTaxonomy } from '../../state/TaxonomyContext';
+import { useTaxonomyLookup } from '../../state/TaxonomyContext';
 import type { StudiumAssignmentBadge } from '../../studium/types';
 import { isHexColor, useTheme } from '../../theme';
 import { visibleTagIds } from './filterState';
@@ -40,7 +40,7 @@ export const DocumentCard = memo(function DocumentCard({
   onPreview,
 }: DocumentCardProps) {
   const { colors, space, radius, shadows } = useTheme();
-  const taxonomy = useTaxonomy();
+  const taxonomy = useTaxonomyLookup();
   const press = usePressFeedback();
   const height = Math.round(width * CARD_ASPECT);
   const typeName = doc.document_type ? taxonomy.documentTypeById(doc.document_type)?.name : undefined;

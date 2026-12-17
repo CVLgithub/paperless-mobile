@@ -24,8 +24,9 @@ import { SeriesEditorSheet, type EditorState } from '../features/studium/SeriesE
 import { Card, ColorDot, DateField, InfoLine, OptionSheet, PageModal, Row, WrapButton, type PickerOption } from '../features/studium/ui';
 import { formatDate, formatNumber } from '../lib/format';
 import { impactLight, notifyError, notifySuccess } from '../lib/haptics';
-import { useAppState, useRevision } from '../state/AppStateContext';
-import { useApi } from '../state/AuthContext';
+import { appResponseCache } from '../lib/responseCache';
+import { useAppActions, useRevision } from '../state/AppStateContext';
+import { useApi, useSessionScope } from '../state/AuthContext';
 import { useTaxonomy } from '../state/TaxonomyContext';
 import {
   calendarNames,
@@ -77,16 +78,18 @@ export function StudiumSettingsScreen() {
   const params = useLocalSearchParams<{ seriesId?: string }>();
   const { colors, space, radius } = useTheme();
   const { studium } = useApi();
+  const scope = useSessionScope();
   const { correspondents } = useTaxonomy();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const studiumRevision = useRevision('studium');
   const { isStaff } = useStudiumGate();
   const { showToast } = useToast();
   const { confirm: confirmChange, modal: previewModal } = useConfirmChange();
 
   const [tab, setTab] = useState<SettingsTab>('series');
-  const [data, setData] = useState<SettingsData>(EMPTY_DATA);
-  const [loading, setLoading] = useState(true);
+  const initialCached = scope ? appResponseCache.peek<SettingsData>(scope, 'studium:settings') : undefined;
+  const [data, setData] = useState<SettingsData>(() => initialCached ?? EMPTY_DATA);
+  const [loading, setLoading] = useState(() => initialCached === undefined);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -99,27 +102,59 @@ export function StudiumSettingsScreen() {
 
   const [openedParamSeries, setOpenedParamSeries] = useState<string | null>(null);
 
-  const fetchSettings = useCallback(async (): Promise<SettingsData> => {
-    const [series, events, periods, sync] = await Promise.all([
-      studium.series.list(),
-      studium.events({ include_lecture_free: true }),
-      studium.lectureFreePeriods.list(),
-      studium.sync.get(),
-    ]);
-    return {
-      series: Array.isArray(series) ? series : [],
-      events: Array.isArray(events) ? events : [],
-      periods: Array.isArray(periods) ? periods : [],
-      sync: sync ?? null,
-    };
-  }, [studium]);
+  const fetchSettings = useCallback(
+    async (force = false): Promise<SettingsData> => {
+      const [series, events, periods, sync] = await Promise.all([
+        scope
+          ? appResponseCache.fetch(scope, 'studium:series', () => studium.series.list(), {
+              staleTimeMs: 5 * 60_000,
+              tags: ['studium'],
+              persist: true,
+              force,
+            })
+          : studium.series.list(),
+        scope
+          ? appResponseCache.fetch(scope, 'studium:events:allWithLectureFree', () => studium.events({ include_lecture_free: true }), {
+              staleTimeMs: 60_000,
+              tags: ['studium'],
+              force,
+            })
+          : studium.events({ include_lecture_free: true }),
+        scope
+          ? appResponseCache.fetch(scope, 'studium:lectureFreePeriods', () => studium.lectureFreePeriods.list(), {
+              staleTimeMs: 60_000,
+              tags: ['studium'],
+              force,
+            })
+          : studium.lectureFreePeriods.list(),
+        scope
+          ? appResponseCache.fetch(scope, 'studium:sync', () => studium.sync.get(), {
+              staleTimeMs: 30_000,
+              tags: ['studium'],
+              force,
+            })
+          : studium.sync.get(),
+      ]);
+      const next: SettingsData = {
+        series: Array.isArray(series) ? series : [],
+        events: Array.isArray(events) ? events : [],
+        periods: Array.isArray(periods) ? periods : [],
+        sync: sync ?? null,
+      };
+      if (scope) {
+        appResponseCache.set(scope, 'studium:settings', next, { staleTimeMs: 60_000, tags: ['studium'] });
+      }
+      return next;
+    },
+    [studium, scope],
+  );
 
   const load = useCallback(
     async (isRefresh = false) => {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       try {
-        const next = await fetchSettings();
+        const next = await fetchSettings(true);
         setData(next);
         setError(null);
       } catch (err) {

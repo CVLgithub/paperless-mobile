@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { Button, InsetList, ListRow, Section, Text } from '../../components';
 import { describeApiError } from '../../api/client';
 import type { PaperlessDocument } from '../../api/types';
-import { useAppState } from '../../state/AppStateContext';
+import { useAppActions } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { ModalSheet } from './ModalSheet';
@@ -32,7 +32,7 @@ export function BulkEditSheet(props: BulkEditSheetProps) {
 function BulkEditSheetContent({ visible, ids, documents, onClose, onDone }: BulkEditSheetProps) {
   const { space } = useTheme();
   const { paperless } = useApi();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const items = usePickerItems();
   const [picker, setPicker] = useState<Picker>(null);
   const [choosingRoot, setChoosingRoot] = useState(false);

@@ -5,6 +5,7 @@ import { describeApiError } from '../api/client';
 import { taskIdFromUploadResponse } from '../api/paperless';
 import { countProblems, type StudiumApiState } from '../api/studium';
 import type { MergeDocumentsRequest, PaperlessDocument, PaperlessTask, PostDocumentFields, UploadFile } from '../api/types';
+import { appResponseCache } from '../lib/responseCache';
 import {
   MERGE_PHASE_LABELS,
   MERGE_TIMEOUT_MS,
@@ -64,22 +65,12 @@ export interface SelectionState {
   ids: number[];
 }
 
-export interface AppStateContextValue {
-  // invalidation
-  revisions: Record<InvalidationKey, number>;
+export interface AppActionsValue {
   invalidate: (...keys: InvalidationKey[]) => void;
-
-  // background jobs
-  jobs: BackgroundJob[];
-  /** the job the bottom accessory shows: running first, then the newest finished */
-  currentJob: BackgroundJob | null;
   startUpload: (files: UploadFile[], fields?: PostDocumentFields) => string;
   startMerge: (documentIds: number[], request?: MergeDocumentsRequest, title?: string) => string;
   startVersionUpload: (documentId: number, file: UploadFile, versionLabel?: string) => string;
   dismissJob: (id: string) => void;
-
-  // multi-select
-  selection: SelectionState;
   startSelection: (initialIds?: number[]) => void;
   toggleSelected: (id: number) => void;
   setSelection: (ids: number[]) => void;
@@ -87,46 +78,162 @@ export interface AppStateContextValue {
   /** the list screen registers what the accessory's action button opens */
   registerSelectionActions: (handler: (() => void) | null) => () => void;
   openSelectionActions: () => void;
-  hasSelectionActions: boolean;
+  refreshStudiumProblems: () => void;
+  refreshVersionInbox: () => Promise<void>;
+  markVersionRead: (documentId: number, latestVersionId: number) => void;
+  markAllVersionsRead: () => void;
+}
 
-  // Studium
+export interface JobsStateValue {
+  jobs: BackgroundJob[];
+  /** the job the bottom accessory shows: running first, then the newest finished */
+  currentJob: BackgroundJob | null;
+  runningJobCount: number;
+}
+
+export interface SelectionContextValue {
+  selection: SelectionState;
+  selectedSet: ReadonlySet<number>;
+  hasSelectionActions: boolean;
+}
+
+export interface StudiumBadgeStateValue {
   studiumApiState: StudiumApiState;
   /** documents with a real problem plus events waiting for their number */
   studiumProblemCount: number;
-  refreshStudiumProblems: () => void;
+}
 
-  // version inbox
+export interface VersionInboxStateValue {
   versionInbox: VersionInboxItem[];
   versionInboxUnread: number;
   versionInboxLoading: boolean;
   versionInboxError: string | null;
-  refreshVersionInbox: () => Promise<void>;
-  markVersionRead: (documentId: number, latestVersionId: number) => void;
-  markAllVersionsRead: () => void;
-  isDocumentUnread: (doc: Pick<PaperlessDocument, 'id' | 'versions' | 'modified'> | null | undefined) => boolean;
 }
 
-const AppStateContext = createContext<AppStateContextValue | null>(null);
+export type DocumentUnreadChecker = (doc: Pick<PaperlessDocument, 'id' | 'versions' | 'modified'> | null | undefined) => boolean;
 
-export function useAppState(): AppStateContextValue {
-  const value = useContext(AppStateContext);
-  if (!value) throw new Error('useAppState() außerhalb von <AppStateProvider>.');
+export interface AppStateContextValue extends AppActionsValue, JobsStateValue, StudiumBadgeStateValue, VersionInboxStateValue {
+  revisions: Record<InvalidationKey, number>;
+  selection: SelectionState;
+  hasSelectionActions: boolean;
+  isDocumentUnread: DocumentUnreadChecker;
+}
+
+// ---------------------------------------------------------------------------
+// Split contexts (prevents job ticks / selection toggles from re-rendering unrelated screens)
+// ---------------------------------------------------------------------------
+
+const AppActionsContext = createContext<AppActionsValue | null>(null);
+const RevisionsContext = createContext<Record<InvalidationKey, number> | null>(null);
+const JobsContext = createContext<JobsStateValue | null>(null);
+const SelectionContext = createContext<SelectionContextValue | null>(null);
+const StudiumBadgeContext = createContext<StudiumBadgeStateValue | null>(null);
+const VersionInboxContext = createContext<VersionInboxStateValue | null>(null);
+const DocumentUnreadContext = createContext<DocumentUnreadChecker | null>(null);
+
+export function useAppActions(): AppActionsValue {
+  const value = useContext(AppActionsContext);
+  if (!value) throw new Error('useAppActions() außerhalb von <AppStateProvider>.');
   return value;
 }
 
-/** Revision counter of one data area: put it into effect deps to reload. */
+/** Revision counter of one data area: subscribes only to revision bumps, never to jobs or selection. */
 export function useRevision(key: InvalidationKey): number {
-  return useAppState().revisions[key];
+  const revisions = useContext(RevisionsContext);
+  if (!revisions) throw new Error('useRevision() außerhalb von <AppStateProvider>.');
+  return revisions[key];
+}
+
+export function useJobs(): JobsStateValue {
+  const value = useContext(JobsContext);
+  if (!value) throw new Error('useJobs() außerhalb von <AppStateProvider>.');
+  return value;
+}
+
+export function useSelection(): SelectionContextValue {
+  const value = useContext(SelectionContext);
+  if (!value) throw new Error('useSelection() außerhalb von <AppStateProvider>.');
+  return value;
+}
+
+export function useStudiumBadge(): StudiumBadgeStateValue {
+  const value = useContext(StudiumBadgeContext);
+  if (!value) throw new Error('useStudiumBadge() außerhalb von <AppStateProvider>.');
+  return value;
+}
+
+export function useVersionInbox(): VersionInboxStateValue {
+  const value = useContext(VersionInboxContext);
+  if (!value) throw new Error('useVersionInbox() außerhalb von <AppStateProvider>.');
+  return value;
+}
+
+/** Unread checker isolated from `versionInboxLoading` and list updates. */
+export function useDocumentUnread(): DocumentUnreadChecker {
+  const value = useContext(DocumentUnreadContext);
+  if (!value) throw new Error('useDocumentUnread() außerhalb von <AppStateProvider>.');
+  return value;
+}
+
+/**
+ * Full combined hook (backwards compatible). Prefer the granular hooks above
+ * (`useAppActions`, `useRevision`, `useJobs`, `useSelection`, `useStudiumBadge`,
+ * `useVersionInbox`, `useDocumentUnread`) in screens to avoid cross-slice re-renders.
+ */
+export function useAppState(): AppStateContextValue {
+  const actions = useAppActions();
+  const revisions = useContext(RevisionsContext);
+  const jobsState = useJobs();
+  const selectionState = useSelection();
+  const studiumState = useStudiumBadge();
+  const inboxState = useVersionInbox();
+  const isDocumentUnread = useDocumentUnread();
+  if (!revisions) throw new Error('useAppState() außerhalb von <AppStateProvider>.');
+  return useMemo<AppStateContextValue>(
+    () => ({
+      revisions,
+      ...actions,
+      ...jobsState,
+      selection: selectionState.selection,
+      hasSelectionActions: selectionState.hasSelectionActions,
+      ...studiumState,
+      ...inboxState,
+      isDocumentUnread,
+    }),
+    [revisions, actions, jobsState, selectionState.selection, selectionState.hasSelectionActions, studiumState, inboxState, isDocumentUnread],
+  );
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const FINISHED_JOB_TTL_MS = 8_000;
 const STUDIUM_REFRESH_DELAY_MS = 2_000;
+const STUDIUM_PROBLEM_COUNT_KEY = 'studium:problemCount';
+const STUDIUM_PROBLEMS_KEY = 'studium:problems';
+const STUDIUM_PENDING_KEY = 'studium:pendingEvents';
+const VERSION_INBOX_CACHE_KEY = 'versions:inbox';
+const BADGE_STALE_MS = 30_000;
 
 let jobCounter = 0;
 function newJobId(kind: JobKind): string {
   jobCounter += 1;
   return `${kind}-${Date.now()}-${jobCounter}`;
+}
+
+function cacheTagsForInvalidation(keys: readonly InvalidationKey[]): string[] {
+  const tags = new Set<string>();
+  for (const key of keys) {
+    tags.add(key);
+    if (key === 'documents') {
+      tags.add('statistics');
+      tags.add('home');
+    } else if (key === 'versions') {
+      tags.add('documents');
+      tags.add('home');
+    } else if (key === 'studium' || key === 'tasks') {
+      tags.add('home');
+    }
+  }
+  return Array.from(tags);
 }
 
 // ---------------------------------------------------------------------------
@@ -150,11 +257,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 }
 
 function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode; sessionKey: string }) {
-  const { status, session, api, studiumApiState } = useAuth();
+  const { status, session, sessionScope, api, studiumApiState } = useAuth();
   const signedIn = status === 'signedIn';
   const alive = useRef(true);
   // constant for the lifetime of this provider (it is keyed by the session)
   const sessionKeyRef = useRef(sessionKey);
+  const scopeRef = useRef(sessionScope);
+  useEffect(() => {
+    scopeRef.current = sessionScope;
+  }, [sessionScope]);
 
   useEffect(() => {
     alive.current = true;
@@ -177,7 +288,28 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
 
   const updateJob = useCallback((id: string, patch: Partial<BackgroundJob>) => {
     if (!alive.current) return;
-    setJobs((prev) => prev.map((job) => (job.id === id ? { ...job, ...patch } : job)));
+    setJobs((prev) => {
+      let changed = false;
+      const next = prev.map((job) => {
+        if (job.id !== id) return job;
+        // Skip micro progress ticks (< 1%) when status/phase did not change
+        if (
+          patch.progress !== undefined &&
+          patch.phaseLabel === undefined &&
+          patch.status === undefined &&
+          patch.error === undefined &&
+          job.progress !== null &&
+          patch.progress !== null &&
+          Math.abs(patch.progress - job.progress) < 0.01 &&
+          patch.progress < 1
+        ) {
+          return job;
+        }
+        changed = true;
+        return { ...job, ...patch };
+      });
+      return changed ? next : prev;
+    });
   }, []);
 
   const dismissJob = useCallback((id: string) => {
@@ -408,10 +540,17 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
     [addJob, api, finishJob, updateJob],
   );
 
-  const currentJob = useMemo(() => {
-    const running = jobs.filter((job) => job.status === 'running');
-    if (running.length) return running[running.length - 1];
-    return jobs.length ? jobs[jobs.length - 1] : null;
+  const jobsValue = useMemo<JobsStateValue>(() => {
+    let runningCount = 0;
+    let lastRunning: BackgroundJob | null = null;
+    for (const job of jobs) {
+      if (job.status === 'running') {
+        runningCount += 1;
+        lastRunning = job;
+      }
+    }
+    const currentJob = lastRunning ?? (jobs.length ? jobs[jobs.length - 1] : null);
+    return { jobs, currentJob, runningJobCount: runningCount };
   }, [jobs]);
 
   // --- selection ---------------------------------------------------------------------------
@@ -444,8 +583,19 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
   }, []);
   const openSelectionActions = useCallback(() => selectionHandler.current?.(), []);
 
+  const selectionValue = useMemo<SelectionContextValue>(
+    () => ({
+      selection,
+      selectedSet: new Set(selection.ids),
+      hasSelectionActions,
+    }),
+    [selection, hasSelectionActions],
+  );
+
   // --- Studium problem badge -----------------------------------------------------------------
-  const [studiumProblemCount, setStudiumProblemCount] = useState(0);
+  const [studiumProblemCount, setStudiumProblemCount] = useState<number>(() =>
+    signedIn && sessionScope ? (appResponseCache.peek<number>(sessionScope, STUDIUM_PROBLEM_COUNT_KEY) ?? 0) : 0,
+  );
   const studiumInFlight = useRef(false);
   const studiumDirty = useRef(false);
   const studiumUnavailable = useRef(false);
@@ -459,8 +609,26 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
       return;
     }
     studiumInFlight.current = true;
+    const scope = scopeRef.current;
     void (async () => {
-      const [problems, pending] = await Promise.allSettled([api.studium.problems(), api.studium.pendingEvents()]);
+      const [problems, pending] = await Promise.allSettled([
+        scope
+          ? appResponseCache.fetch(scope, STUDIUM_PROBLEMS_KEY, () => api.studium.problems(), {
+              staleTimeMs: BADGE_STALE_MS,
+              tags: ['studium'],
+              persist: true,
+              force: true,
+            })
+          : api.studium.problems(),
+        scope
+          ? appResponseCache.fetch(scope, STUDIUM_PENDING_KEY, () => api.studium.pendingEvents(), {
+              staleTimeMs: BADGE_STALE_MS,
+              tags: ['studium'],
+              persist: true,
+              force: true,
+            })
+          : api.studium.pendingEvents(),
+      ]);
       studiumInFlight.current = false;
       if (!alive.current) return;
       if (problems.status === 'rejected') {
@@ -471,7 +639,15 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
         }
       } else {
         const pendingCount = pending.status === 'fulfilled' && Array.isArray(pending.value) ? pending.value.length : 0;
-        setStudiumProblemCount(countProblems(Array.isArray(problems.value) ? problems.value : []) + pendingCount);
+        const total = countProblems(Array.isArray(problems.value) ? problems.value : []) + pendingCount;
+        setStudiumProblemCount(total);
+        if (scope) {
+          appResponseCache.set(scope, STUDIUM_PROBLEM_COUNT_KEY, total, {
+            staleTimeMs: BADGE_STALE_MS,
+            tags: ['studium'],
+            persist: true,
+          });
+        }
       }
       if (studiumDirty.current) {
         studiumDirty.current = false;
@@ -491,12 +667,27 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
     scheduleStudiumRef.current = scheduleStudium;
   }, [scheduleStudium]);
 
+  const studiumBadgeValue = useMemo<StudiumBadgeStateValue>(
+    () => ({ studiumApiState, studiumProblemCount }),
+    [studiumApiState, studiumProblemCount],
+  );
+
   // --- version inbox ---------------------------------------------------------------------------
-  const [inboxEntries, setInboxEntries] = useState<VersionInboxEntry[]>([]);
+  const initialCachedInbox = signedIn && sessionScope ? appResponseCache.peek<VersionInboxEntry[]>(sessionScope, VERSION_INBOX_CACHE_KEY) : undefined;
+  const [inboxEntries, setInboxEntries] = useState<VersionInboxEntry[]>(() => initialCachedInbox ?? []);
   const [readState, setReadState] = useState<VersionInboxReadState>(emptyReadState);
-  const [versionInboxLoading, setVersionInboxLoading] = useState(signedIn);
+  const [versionInboxLoading, setVersionInboxLoading] = useState(signedIn && initialCachedInbox === undefined);
   const [versionInboxError, setVersionInboxError] = useState<string | null>(null);
   const storageKey = session ? readStateKey(session.serverUrl, session.username) : null;
+
+  const inboxEntriesRef = useRef(inboxEntries);
+  const readStateRef = useRef(readState);
+  useEffect(() => {
+    inboxEntriesRef.current = inboxEntries;
+  }, [inboxEntries]);
+  useEffect(() => {
+    readStateRef.current = readState;
+  }, [readState]);
 
   useEffect(() => {
     if (!storageKey) return;
@@ -512,15 +703,35 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
   /** Loads the inbox; `versionInboxLoading` is reset at the end (set by the caller). */
   const loadVersionInbox = useCallback(async () => {
     if (!signedIn) return;
+    const scope = scopeRef.current;
     try {
-      const response = await api.paperless.documents.list({
-        page: 1,
-        page_size: VERSION_INBOX_PAGE_SIZE,
-        ordering: '-modified',
-        fields: VERSION_INBOX_FIELDS,
-      });
+      const entries = scope
+        ? await appResponseCache.fetch(
+            scope,
+            VERSION_INBOX_CACHE_KEY,
+            async () => {
+              const response = await api.paperless.documents.list({
+                page: 1,
+                page_size: VERSION_INBOX_PAGE_SIZE,
+                ordering: '-modified',
+                fields: VERSION_INBOX_FIELDS,
+              });
+              return extractVersionInboxEntries(response.results ?? []);
+            },
+            { staleTimeMs: BADGE_STALE_MS, tags: ['versions', 'documents'], persist: true, force: true },
+          )
+        : extractVersionInboxEntries(
+            (
+              await api.paperless.documents.list({
+                page: 1,
+                page_size: VERSION_INBOX_PAGE_SIZE,
+                ordering: '-modified',
+                fields: VERSION_INBOX_FIELDS,
+              })
+            ).results ?? [],
+          );
       if (!alive.current) return;
-      setInboxEntries(extractVersionInboxEntries(response.results ?? []));
+      setInboxEntries(entries);
       setVersionInboxError(null);
     } catch {
       if (alive.current) setVersionInboxError('Versionsänderungen konnten nicht geladen werden.');
@@ -531,17 +742,9 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
 
   const refreshVersionInbox = useCallback(async () => {
     if (!signedIn) return;
-    setVersionInboxLoading(true);
+    if (inboxEntriesRef.current.length === 0) setVersionInboxLoading(true);
     await loadVersionInbox();
   }, [loadVersionInbox, signedIn]);
-
-  const persistReadState = useCallback(
-    (next: VersionInboxReadState) => {
-      setReadState(next);
-      if (storageKey) void saveReadState(AsyncStorage, next, storageKey);
-    },
-    [storageKey],
-  );
 
   const markVersionRead = useCallback(
     (documentId: number, latestVersionId: number) => {
@@ -555,19 +758,35 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
   );
 
   const markAllVersionsRead = useCallback(() => {
-    persistReadState(markAllAsRead(readState, inboxEntries));
-  }, [inboxEntries, persistReadState, readState]);
+    const next = markAllAsRead(readStateRef.current, inboxEntriesRef.current);
+    setReadState(next);
+    if (storageKey) void saveReadState(AsyncStorage, next, storageKey);
+  }, [storageKey]);
 
   const versionInbox = useMemo(() => withUnread(inboxEntries, readState), [inboxEntries, readState]);
   const versionInboxUnread = useMemo(() => versionInbox.filter((item) => item.unread).length, [versionInbox]);
-  const isDocumentUnread = useCallback(
-    (doc: Pick<PaperlessDocument, 'id' | 'versions' | 'modified'> | null | undefined) => isUnreadIn(readState, doc),
+  const isDocumentUnread = useCallback<DocumentUnreadChecker>(
+    (doc) => isUnreadIn(readState, doc),
     [readState],
+  );
+
+  const versionInboxValue = useMemo<VersionInboxStateValue>(
+    () => ({
+      versionInbox,
+      versionInboxUnread,
+      versionInboxLoading,
+      versionInboxError,
+    }),
+    [versionInbox, versionInboxUnread, versionInboxLoading, versionInboxError],
   );
 
   // --- invalidate & lifecycle ------------------------------------------------------------------
   const invalidate = useCallback(
     (...keys: InvalidationKey[]) => {
+      const scope = scopeRef.current;
+      if (scope && keys.length > 0) {
+        appResponseCache.invalidateTags(scope, cacheTagsForInvalidation(keys), 'stale');
+      }
       setRevisions((prev) => {
         const next = { ...prev };
         for (const key of keys) next[key] += 1;
@@ -582,13 +801,23 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
     invalidateRef.current = invalidate;
   }, [invalidate]);
 
-  // Initial load of this session.
+  // Initial background load of this session: deferred past the first painted frame
+  // so cold-start frame 1 renders without contending with secondary background requests.
   useEffect(() => {
     if (!signedIn) return;
-    refreshStudiumProblems();
-    void api.studium.loadApiState();
-    // state updates of the load happen after the request (loading starts `true`)
-    void Promise.resolve().then(loadVersionInbox);
+    let rafId: number | null = null;
+    const timer = setTimeout(() => {
+      rafId = requestAnimationFrame(() => {
+        if (!alive.current) return;
+        refreshStudiumProblems();
+        void api.studium.loadApiState();
+        void loadVersionInbox();
+      });
+    }, 80);
+    return () => {
+      clearTimeout(timer);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, [signedIn, api, refreshStudiumProblems, loadVersionInbox]);
 
   useEffect(() => {
@@ -609,66 +838,56 @@ function SessionAppStateProvider({ children, sessionKey }: { children: ReactNode
     [],
   );
 
-  const value = useMemo<AppStateContextValue>(
+  const actionsValue = useMemo<AppActionsValue>(
     () => ({
-      revisions,
       invalidate,
-      jobs,
-      currentJob,
       startUpload,
       startMerge,
       startVersionUpload,
       dismissJob,
-      selection,
       startSelection,
       toggleSelected,
       setSelection,
       clearSelection,
       registerSelectionActions,
       openSelectionActions,
-      hasSelectionActions,
-      studiumApiState,
-      studiumProblemCount,
       refreshStudiumProblems,
-      versionInbox,
-      versionInboxUnread,
-      versionInboxLoading,
-      versionInboxError,
       refreshVersionInbox,
       markVersionRead,
       markAllVersionsRead,
-      isDocumentUnread,
     }),
     [
-      revisions,
       invalidate,
-      jobs,
-      currentJob,
       startUpload,
       startMerge,
       startVersionUpload,
       dismissJob,
-      selection,
       startSelection,
       toggleSelected,
       setSelection,
       clearSelection,
       registerSelectionActions,
       openSelectionActions,
-      hasSelectionActions,
-      studiumApiState,
-      studiumProblemCount,
       refreshStudiumProblems,
-      versionInbox,
-      versionInboxUnread,
-      versionInboxLoading,
-      versionInboxError,
       refreshVersionInbox,
       markVersionRead,
       markAllVersionsRead,
-      isDocumentUnread,
     ],
   );
 
-  return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+  return (
+    <AppActionsContext.Provider value={actionsValue}>
+      <RevisionsContext.Provider value={revisions}>
+        <JobsContext.Provider value={jobsValue}>
+          <SelectionContext.Provider value={selectionValue}>
+            <StudiumBadgeContext.Provider value={studiumBadgeValue}>
+              <VersionInboxContext.Provider value={versionInboxValue}>
+                <DocumentUnreadContext.Provider value={isDocumentUnread}>{children}</DocumentUnreadContext.Provider>
+              </VersionInboxContext.Provider>
+            </StudiumBadgeContext.Provider>
+          </SelectionContext.Provider>
+        </JobsContext.Provider>
+      </RevisionsContext.Provider>
+    </AppActionsContext.Provider>
+  );
 }

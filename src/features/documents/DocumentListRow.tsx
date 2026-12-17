@@ -4,7 +4,7 @@ import { Chip, DocumentThumbnail, Icon, Text } from '../../components';
 import type { PaperlessDocument } from '../../api/types';
 import { formatDate } from '../../lib/format';
 import { impactLight } from '../../lib/haptics';
-import { useTaxonomy } from '../../state/TaxonomyContext';
+import { useTaxonomyLookup } from '../../state/TaxonomyContext';
 import type { StudiumAssignmentBadge } from '../../studium/types';
 import { correspondentColor, useTheme } from '../../theme';
 import { visibleTagIds } from './filterState';
@@ -35,7 +35,7 @@ export const DocumentListRow = memo(function DocumentListRow({
   onToggleSelect,
 }: DocumentListRowProps) {
   const { colors, space } = useTheme();
-  const taxonomy = useTaxonomy();
+  const taxonomy = useTaxonomyLookup();
   const correspondent = doc.correspondent ? taxonomy.correspondentById(doc.correspondent)?.name : undefined;
   const typeName = doc.document_type ? taxonomy.documentTypeById(doc.document_type)?.name : undefined;
   const versionCount = doc.versions?.length ?? 0;

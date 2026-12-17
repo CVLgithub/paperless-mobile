@@ -2,14 +2,14 @@ import React from 'react';
 import { router } from 'expo-router';
 import { InsetList, ListRow, ScreenContainer, Section } from '../components';
 import { TAXONOMY_KINDS } from '../lib/taxonomyKinds';
-import { useAppState } from '../state/AppStateContext';
+import { useJobs, useVersionInbox } from '../state/AppStateContext';
 import { useTaxonomy } from '../state/TaxonomyContext';
 
 /** Tab „Ablage“: Stammdaten, Papierkorb, Aufgaben, Versionen, Einstellungen. */
 export function AblageScreen() {
   const taxonomy = useTaxonomy();
-  const { versionInboxUnread, jobs } = useAppState();
-  const runningJobs = jobs.filter((job) => job.status === 'running').length;
+  const { versionInboxUnread } = useVersionInbox();
+  const { runningJobCount: runningJobs } = useJobs();
 
   return (
     <ScreenContainer header={{ title: 'Ablage' }} onRefresh={() => taxonomy.refresh()} refreshing={taxonomy.loading && taxonomy.loaded}>

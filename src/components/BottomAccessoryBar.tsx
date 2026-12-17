@@ -3,14 +3,15 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { impactLight } from '../lib/haptics';
-import { useAppState, type BackgroundJob } from '../state/AppStateContext';
+import { useAppActions, useJobs, useSelection, type BackgroundJob } from '../state/AppStateContext';
 import { useTheme, type ColorTokenKey } from '../theme';
 import { Icon } from './Icon';
 import { Text } from './Text';
 
 /** Whether the accessory has something to show (the tab layout mounts it only then). */
 export function useHasBottomAccessory(): boolean {
-  const { selection, currentJob } = useAppState();
+  const { selection } = useSelection();
+  const { currentJob } = useJobs();
   return selection.active || currentJob !== null;
 }
 
@@ -35,14 +36,9 @@ export function BottomAccessoryBar() {
   const placement = NativeTabs.BottomAccessory.usePlacement();
   const inline = placement === 'inline';
   const { colors, space, radius } = useTheme();
-  const {
-    selection,
-    clearSelection,
-    openSelectionActions,
-    hasSelectionActions,
-    currentJob,
-    dismissJob,
-  } = useAppState();
+  const { selection, hasSelectionActions } = useSelection();
+  const { currentJob } = useJobs();
+  const { clearSelection, openSelectionActions, dismissJob } = useAppActions();
 
   if (selection.active) {
     const count = selection.ids.length;

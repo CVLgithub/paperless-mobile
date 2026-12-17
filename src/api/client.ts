@@ -259,13 +259,22 @@ export class ApiClient {
 
   /**
    * Downloads an authenticated file into the cache directory and returns its
-   * `file://` URI (for sharing, the PDF viewer, pdf-lib). Existing files with
-   * the same name are replaced.
+   * `file://` URI (for sharing, the PDF viewer, pdf-lib). When `reuseExisting`
+   * is set and a non-empty file with the same name already exists, it is reused
+   * directly without a network request.
    */
-  async downloadToCache(path: string, filename: string, query?: Query): Promise<string> {
+  async downloadToCache(
+    path: string,
+    filename: string,
+    query?: Query,
+    options: { reuseExisting?: boolean } = {},
+  ): Promise<string> {
     const url = this.url(path, query);
     const safeName = sanitizeFilename(filename);
     const destination = new File(Paths.cache, safeName);
+    if (options.reuseExisting && destination.exists && (typeof destination.size !== 'number' || destination.size > 0)) {
+      return destination.uri;
+    }
     try {
       if (destination.exists) destination.delete();
       const file = await File.downloadFileAsync(url, destination, {

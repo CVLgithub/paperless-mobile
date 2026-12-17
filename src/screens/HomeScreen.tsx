@@ -22,8 +22,17 @@ import { useBackgroundJobToasts } from '../features/documents/useBackgroundJobTo
 import { useStudiumBadges } from '../features/documents/useStudiumBadges';
 import { formatDate, formatNumber, toDateKey } from '../lib/format';
 import { impactLight } from '../lib/haptics';
-import { useAppState, useRevision } from '../state/AppStateContext';
-import { useApi, useAuth } from '../state/AuthContext';
+import { appResponseCache } from '../lib/responseCache';
+import { prefetchThumbnails } from '../lib/thumbnailPrefetch';
+import {
+  useAppActions,
+  useDocumentUnread,
+  useJobs,
+  useRevision,
+  useStudiumBadge,
+  useVersionInbox,
+} from '../state/AppStateContext';
+import { useApi, useAuth, useSessionScope } from '../state/AuthContext';
 import { useTaxonomy } from '../state/TaxonomyContext';
 import { STUDIUM_STATUS_LABELS, type StudiumEvent, type StudiumEventStatus } from '../studium/types';
 import { eventTitle, formatTimeRange, seriesColor, statusIcon } from '../studium/utils';
@@ -32,6 +41,8 @@ import type { StatusTone } from '../components/StatusBadge';
 
 const RECENT_COUNT = 8;
 const INBOX_COUNT = 10;
+const HOME_CACHE_KEY = 'home:dashboard';
+const HOME_STALE_MS = 30_000;
 
 interface HomeData {
   statistics: Statistics | null;
@@ -63,48 +74,115 @@ export function HomeScreen() {
   const { colors, space, radius } = useTheme();
   const { width } = useWindowDimensions();
   const gutter = useScreenGutter();
-  const { paperless, studium } = useApi();
+  const api = useApi();
+  const { paperless, studium } = api;
+  const scope = useSessionScope();
   const { uiSettings } = useAuth();
   const taxonomy = useTaxonomy();
-  const { versionInboxUnread, studiumProblemCount, refreshStudiumProblems, refreshVersionInbox, isDocumentUnread, jobs } = useAppState();
+  const { versionInboxUnread } = useVersionInbox();
+  const { studiumProblemCount } = useStudiumBadge();
+  const { runningJobCount: runningJobs } = useJobs();
+  const isDocumentUnread = useDocumentUnread();
+  const { refreshStudiumProblems, refreshVersionInbox } = useAppActions();
   const documentsRevision = useRevision('documents');
   const studiumRevision = useRevision('studium');
   const tasksRevision = useRevision('tasks');
-  const [data, setData] = useState<HomeData>(EMPTY);
-  const [loaded, setLoaded] = useState(false);
+
+  const cachedHome = scope ? appResponseCache.peek<HomeData>(scope, HOME_CACHE_KEY) : undefined;
+  const [data, setData] = useState<HomeData>(() => cachedHome ?? EMPTY);
+  const [loaded, setLoaded] = useState(() => cachedHome !== undefined);
   const [refreshing, setRefreshing] = useState(false);
   // the home tab is always mounted: it announces finished background jobs
   useBackgroundJobToasts();
 
-  const load = useCallback(async (): Promise<HomeData> => {
-    const today = toDateKey(new Date());
-    const [statistics, recent, inbox, calendar, tasks] = await Promise.allSettled([
-      paperless.statistics(),
-      paperless.documents.list({ page: 1, page_size: RECENT_COUNT, ordering: '-added', fields: DOCUMENT_LIST_FIELDS }),
-      paperless.documents.list({ page: 1, page_size: INBOX_COUNT, ordering: '-added', is_in_inbox: 1, fields: DOCUMENT_LIST_FIELDS }),
-      studium.calendar(today, today),
-      paperless.tasks.active(),
-    ]);
-    const events =
-      calendar.status === 'fulfilled' && Array.isArray(calendar.value?.events)
-        ? [...calendar.value.events].sort((a, b) => a.start.localeCompare(b.start))
-        : null;
-    return {
-      statistics: statistics.status === 'fulfilled' ? statistics.value : null,
-      recent: recent.status === 'fulfilled' ? (recent.value.results ?? []) : [],
-      inbox: inbox.status === 'fulfilled' ? (inbox.value.results ?? []) : [],
-      events,
-      activeTasks: tasks.status === 'fulfilled' ? tasks.value.count : null,
-    };
-  }, [paperless, studium]);
+  const load = useCallback(
+    async (force = false): Promise<HomeData> => {
+      const today = toDateKey(new Date());
+      const [statistics, recent, inbox, calendar, tasks] = await Promise.allSettled([
+        scope
+          ? appResponseCache.fetch(scope, 'statistics', () => paperless.statistics(), {
+              staleTimeMs: HOME_STALE_MS,
+              tags: ['statistics', 'documents', 'home'],
+              force,
+            })
+          : paperless.statistics(),
+        scope
+          ? appResponseCache.fetch(
+              scope,
+              'home:recent',
+              () => paperless.documents.list({ page: 1, page_size: RECENT_COUNT, ordering: '-added', fields: DOCUMENT_LIST_FIELDS }),
+              { staleTimeMs: HOME_STALE_MS, tags: ['documents', 'home'], force },
+            )
+          : paperless.documents.list({ page: 1, page_size: RECENT_COUNT, ordering: '-added', fields: DOCUMENT_LIST_FIELDS }),
+        scope
+          ? appResponseCache.fetch(
+              scope,
+              'home:inbox',
+              () =>
+                paperless.documents.list({
+                  page: 1,
+                  page_size: INBOX_COUNT,
+                  ordering: '-added',
+                  is_in_inbox: 1,
+                  fields: DOCUMENT_LIST_FIELDS,
+                }),
+              { staleTimeMs: HOME_STALE_MS, tags: ['documents', 'home'], force },
+            )
+          : paperless.documents.list({
+              page: 1,
+              page_size: INBOX_COUNT,
+              ordering: '-added',
+              is_in_inbox: 1,
+              fields: DOCUMENT_LIST_FIELDS,
+            }),
+        scope
+          ? appResponseCache.fetch(scope, `studium:calendar:${today}|${today}`, () => studium.calendar(today, today), {
+              staleTimeMs: 60_000,
+              tags: ['studium', 'home'],
+              force,
+            })
+          : studium.calendar(today, today),
+        scope
+          ? appResponseCache.fetch(scope, 'tasks:active', () => paperless.tasks.active(), {
+              staleTimeMs: 15_000,
+              tags: ['tasks', 'home'],
+              force,
+            })
+          : paperless.tasks.active(),
+      ]);
+      const events =
+        calendar.status === 'fulfilled' && Array.isArray(calendar.value?.events)
+          ? [...calendar.value.events].sort((a, b) => a.start.localeCompare(b.start))
+          : null;
+      const next: HomeData = {
+        statistics: statistics.status === 'fulfilled' ? statistics.value : null,
+        recent: recent.status === 'fulfilled' ? (recent.value.results ?? []) : [],
+        inbox: inbox.status === 'fulfilled' ? (inbox.value.results ?? []) : [],
+        events,
+        activeTasks: tasks.status === 'fulfilled' ? tasks.value.count : null,
+      };
+      if (scope && (statistics.status === 'fulfilled' || recent.status === 'fulfilled')) {
+        appResponseCache.set(scope, HOME_CACHE_KEY, next, {
+          staleTimeMs: HOME_STALE_MS,
+          tags: ['home', 'documents', 'studium', 'tasks', 'statistics'],
+          persist: true,
+        });
+      }
+      return next;
+    },
+    [paperless, studium, scope],
+  );
 
   useEffect(() => {
     let alive = true;
-    load()
+    load(false)
       .then((next) => {
         if (!alive) return;
         setData(next);
         setLoaded(true);
+        if (scope) {
+          prefetchThumbnails(api, scope, [...next.inbox, ...next.recent], RECENT_COUNT + INBOX_COUNT);
+        }
       })
       .catch(() => {
         if (alive) setLoaded(true);
@@ -112,20 +190,24 @@ export function HomeScreen() {
     return () => {
       alive = false;
     };
-  }, [load, documentsRevision, studiumRevision, tasksRevision]);
+  }, [load, documentsRevision, studiumRevision, tasksRevision, api, scope]);
 
   const refresh = async () => {
     setRefreshing(true);
     try {
       refreshStudiumProblems();
-      const [next] = await Promise.all([load(), refreshVersionInbox(), taxonomy.refresh('saved_views')]);
+      const [next] = await Promise.all([load(true), refreshVersionInbox(), taxonomy.refresh('saved_views')]);
       setData(next);
+      if (scope) {
+        prefetchThumbnails(api, scope, [...next.inbox, ...next.recent], RECENT_COUNT + INBOX_COUNT);
+      }
     } finally {
       setRefreshing(false);
     }
   };
 
-  const badges = useStudiumBadges(useMemo(() => data.recent.map((doc) => doc.id), [data.recent]));
+  const recentIds = useMemo(() => data.recent.map((doc) => doc.id), [data.recent]);
+  const badges = useStudiumBadges(recentIds);
 
   const favorites = useMemo(() => {
     const byId = new Map(taxonomy.saved_views.map((view) => [view.id, view]));
@@ -135,7 +217,6 @@ export function HomeScreen() {
   }, [taxonomy.saved_views, uiSettings]);
 
   const inboxCount = data.statistics?.documents_inbox ?? 0;
-  const runningJobs = jobs.filter((job) => job.status === 'running').length;
   const activeTasks = (data.activeTasks ?? 0) + runningJobs;
   const kpiColumns = width >= 700 ? 4 : 2;
   const kpiWidth = Math.floor((Math.min(width, 760 + gutter * 2) - gutter * 2 - space.sm * (kpiColumns - 1)) / kpiColumns);
@@ -190,8 +271,14 @@ export function HomeScreen() {
     </>
   );
 
-  const openDoc = (doc: PaperlessDocument, list: PaperlessDocument[]) =>
-    router.push({ pathname: '/dokument/[id]', params: { id: String(doc.id), docIds: list.map((d) => d.id).join(',') } });
+  const openDoc = useCallback(
+    (doc: PaperlessDocument, list: PaperlessDocument[]) =>
+      router.push({ pathname: '/dokument/[id]', params: { id: String(doc.id), docIds: list.map((d) => d.id).join(',') } }),
+    [],
+  );
+
+  const openRecentDoc = useCallback((doc: PaperlessDocument) => openDoc(doc, data.recent), [openDoc, data.recent]);
+  const recentRows = useMemo(() => chunkRows(data.recent, columns), [data.recent, columns]);
 
   const todayLabel = formatDate(toDateKey(new Date()));
 
@@ -325,7 +412,7 @@ export function HomeScreen() {
       >
         {data.recent.length ? (
           <View style={{ gap: space.lg }}>
-            {chunkRows(data.recent, columns).map((row) => (
+            {recentRows.map((row) => (
               <View key={row[0].id} style={[styles.row, { gap: space.md }]}>
                 {row.map((doc) => (
                   <DocumentCard
@@ -334,7 +421,7 @@ export function HomeScreen() {
                     width={cardWidth}
                     badge={badges.get(doc.id)}
                     unread={(doc.versions?.length ?? 0) > 1 && isDocumentUnread(doc)}
-                    onPress={(d) => openDoc(d, data.recent)}
+                    onPress={openRecentDoc}
                   />
                 ))}
               </View>

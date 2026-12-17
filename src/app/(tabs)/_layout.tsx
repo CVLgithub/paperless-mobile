@@ -3,7 +3,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { BottomAccessoryBar, useHasBottomAccessory } from '../../components';
-import { useAppState } from '../../state/AppStateContext';
+import { useStudiumBadge } from '../../state/AppStateContext';
 import { useTheme } from '../../theme';
 
 /**
@@ -15,7 +15,7 @@ import { useTheme } from '../../theme';
 export default function TabsLayout() {
   const { colors, space, layout } = useTheme();
   const insets = useSafeAreaInsets();
-  const { studiumProblemCount } = useAppState();
+  const { studiumProblemCount } = useStudiumBadge();
   const hasAccessory = useHasBottomAccessory();
   const isIos = Platform.OS === 'ios';
   const content = { backgroundColor: colors.canvas };

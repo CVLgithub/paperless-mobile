@@ -1,7 +1,7 @@
 import React from 'react';
 import { STUDIUM_OUTDATED_MESSAGE, type StudiumApiStatus } from '../../api/studium';
 import { Banner } from '../../components';
-import { useAppState } from '../../state/AppStateContext';
+import { useStudiumBadge } from '../../state/AppStateContext';
 import { useAuth } from '../../state/AuthContext';
 
 export interface StudiumGate {
@@ -19,7 +19,7 @@ export interface StudiumGate {
 
 /** API level gate and staff flag of the current session. */
 export function useStudiumGate(): StudiumGate {
-  const { studiumApiState } = useAppState();
+  const { studiumApiState } = useStudiumBadge();
   const { uiSettings } = useAuth();
   const user = uiSettings?.user;
   return {

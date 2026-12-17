@@ -3,8 +3,9 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Icon, Text, useToast } from '../../components';
 import type { PaperlessDocument } from '../../api/types';
-import { useAppState, useRevision } from '../../state/AppStateContext';
-import { useApi } from '../../state/AuthContext';
+import { appResponseCache } from '../../lib/responseCache';
+import { useAppActions, useRevision } from '../../state/AppStateContext';
+import { useApi, useSessionScope } from '../../state/AuthContext';
 import {
   STUDIUM_HINT_TEXTS,
   STUDIUM_PROBLEM_TEXTS,
@@ -31,21 +32,35 @@ export interface StudiumEventBlockProps {
 export function StudiumEventBlock({ doc, dirty, onTitleChanged }: StudiumEventBlockProps) {
   const { colors, space, radius } = useTheme();
   const { studium } = useApi();
-  const { invalidate } = useAppState();
+  const scope = useSessionScope();
+  const { invalidate } = useAppActions();
   const { showToast } = useToast();
   const studiumRevision = useRevision('studium');
   const rootId = doc.root_document ?? doc.id;
+  const assignmentCacheKey = `studium:docAssignment:${rootId}`;
 
-  const [state, setState] = useState<{ key: string; assignment: StudiumDocumentAssignment | null }>({ key: '', assignment: null });
-  const [series, setSeries] = useState<StudiumSeries[]>([]);
+  const [state, setState] = useState<{ key: string; assignment: StudiumDocumentAssignment | null }>(() => {
+    const cached = scope ? appResponseCache.peek<StudiumDocumentAssignment>(scope, assignmentCacheKey) : undefined;
+    return { key: '', assignment: cached ?? null };
+  });
+  const [series, setSeries] = useState<StudiumSeries[]>(() =>
+    scope ? (appResponseCache.peek<StudiumSeries[]>(scope, 'studium:series') ?? []) : [],
+  );
   const [proposal, setProposal] = useState<{ key: string; title: string | null }>({ key: '', title: null });
   const [busy, setBusy] = useState(false);
   const loadKey = `${rootId}|${doc.modified ?? ''}|${studiumRevision}`;
 
   useEffect(() => {
     let alive = true;
-    studium.series
-      .list()
+    const loader = () => studium.series.list();
+    (scope
+      ? appResponseCache.fetch(scope, 'studium:series', loader, {
+          staleTimeMs: 5 * 60_000,
+          tags: ['studium'],
+          persist: true,
+        })
+      : loader()
+    )
       .then((list) => {
         if (alive) setSeries(Array.isArray(list) ? list : []);
       })
@@ -53,12 +68,18 @@ export function StudiumEventBlock({ doc, dirty, onTitleChanged }: StudiumEventBl
     return () => {
       alive = false;
     };
-  }, [studium]);
+  }, [studium, scope, studiumRevision]);
 
   useEffect(() => {
     let alive = true;
-    studium.documentAssignment
-      .get(rootId)
+    const loader = () => studium.documentAssignment.get(rootId);
+    (scope
+      ? appResponseCache.fetch(scope, assignmentCacheKey, loader, {
+          staleTimeMs: 30_000,
+          tags: ['studium', `document:${rootId}`],
+        })
+      : loader()
+    )
       .then((assignment) => {
         if (alive) setState({ key: loadKey, assignment });
       })
@@ -69,7 +90,7 @@ export function StudiumEventBlock({ doc, dirty, onTitleChanged }: StudiumEventBl
     return () => {
       alive = false;
     };
-  }, [studium, rootId, loadKey]);
+  }, [studium, rootId, loadKey, scope, assignmentCacheKey]);
 
   const assignment = state.assignment;
   const event = assignment?.event ?? null;

@@ -24,7 +24,7 @@ import type {
 } from '../../api/types';
 import { formatBytes, formatDateTime, parseDateKey } from '../../lib/format';
 import { notifySuccess } from '../../lib/haptics';
-import { useAppState } from '../../state/AppStateContext';
+import { useAppActions } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTaxonomy } from '../../state/TaxonomyContext';
 import { useTheme } from '../../theme';
@@ -77,7 +77,7 @@ export function InspectorPane({ doc, onSaved, onReload, readOnly = false }: Insp
   const { colors, space, radius } = useTheme();
   const insets = useSafeAreaInsets();
   const { paperless } = useApi();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const { showToast } = useToast();
   const taxonomy = useTaxonomy();
   const items = usePickerItems();

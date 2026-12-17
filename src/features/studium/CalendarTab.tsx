@@ -1,10 +1,11 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Directions, GestureDetector, useFlingGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 import { GlassCircleButton, GlassGroup, GlassPill, Icon, SegmentedControl, StatusBadge, Text } from '../../components';
+import { appResponseCache } from '../../lib/responseCache';
 import { calendarHeading, parseDateKey, shiftDate, toDateKey, visibleRange, type StudiumCalendarView } from '../../studium/utils';
 import { useRevision } from '../../state/AppStateContext';
-import { useApi } from '../../state/AuthContext';
+import { useApi, useSessionScope } from '../../state/AuthContext';
 import { useTheme, type ColorTokenKey } from '../../theme';
 import { buildMonthWeeks, buildWeekColumns } from './calendarModel';
 import { MonthGrid } from './MonthGrid';
@@ -29,6 +30,7 @@ const VIEW_OPTIONS = [
 /** "Kalender": week (default) or month view of the events and the documents without an event. */
 export function CalendarTab() {
   const api = useApi();
+  const scope = useSessionScope();
   const revision = useRevision('studium');
   const { colors, space } = useTheme();
   const [view, setView] = useState<StudiumCalendarView>('week');
@@ -41,27 +43,66 @@ export function CalendarTab() {
   const startKey = toDateKey(range.start);
   const endKey = toDateKey(range.end);
 
+  const today = todayKey();
+  const heading = calendarHeading(view, anchor, dateOf(today));
+
   const rangeKey = `${startKey}|${endKey}`;
   const load = useCallback(async () => {
     void revision;
     const response = await api.studium.calendar(startKey, endKey);
     return { rangeKey: `${startKey}|${endKey}`, ...response };
   }, [api, startKey, endKey, revision]);
-  const { data, error, loading, reload } = useAsyncData(load, 'Der Kalender konnte nicht geladen werden.');
+  const cacheOptions = useMemo(
+    () => ({
+      cacheKey: `studium:calendar:${rangeKey}`,
+      staleTimeMs: 60_000,
+      tags: ['studium'] as const,
+      persist: heading.isCurrent,
+    }),
+    [rangeKey, heading.isCurrent],
+  );
+  const { data, error, loading, reload } = useAsyncData(load, 'Der Kalender konnte nicht geladen werden.', cacheOptions);
   // reloads of the same range keep the grid; another range never shows old events
   const shown = data?.rangeKey === rangeKey ? data : undefined;
 
-  const today = todayKey();
-  const heading = calendarHeading(view, anchor, dateOf(today));
+  // Prefetch next & previous week/month in the background so swipe navigation is instant
+  useEffect(() => {
+    if (!shown || !scope) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      if (!alive) return;
+      const baseAnchor = dateOf(anchorKey);
+      for (const direction of [1, -1] as const) {
+        const nextAnchor = shiftDate(view, baseAnchor, direction);
+        const nextRange = visibleRange(view, nextAnchor);
+        const nextStart = toDateKey(nextRange.start);
+        const nextEnd = toDateKey(nextRange.end);
+        const nextKey = `${nextStart}|${nextEnd}`;
+        void appResponseCache
+          .fetch(
+            scope,
+            `studium:calendar:${nextKey}`,
+            async () => ({ rangeKey: nextKey, ...(await api.studium.calendar(nextStart, nextEnd)) }),
+            { staleTimeMs: 60_000, tags: ['studium'] },
+          )
+          .catch(() => {});
+      }
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [shown, scope, view, anchorKey, api, revision]);
+
   const columns = useMemo(() => (view === 'week' ? buildWeekColumns(dateOf(anchorKey), shown, today) : []), [view, anchorKey, shown, today]);
   const weeks = useMemo(() => (view === 'month' ? buildMonthWeeks(dateOf(anchorKey), shown, today) : []), [view, anchorKey, shown, today]);
 
-  const step = (direction: -1 | 1) => setAnchorKey(toDateKey(shiftDate(view, anchor, direction)));
-  const goToday = () => setAnchorKey(todayKey());
-  const openDay = (date: Date) => {
+  const step = useCallback((direction: -1 | 1) => setAnchorKey((prev) => toDateKey(shiftDate(view, dateOf(prev), direction))), [view]);
+  const goToday = useCallback(() => setAnchorKey(todayKey()), []);
+  const openDay = useCallback((date: Date) => {
     setView('week');
     setAnchorKey(toDateKey(date));
-  };
+  }, []);
 
   const swipeLeft = useFlingGesture({
     direction: Directions.LEFT,

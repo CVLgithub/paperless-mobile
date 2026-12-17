@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Switch, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { describeApiError } from '../api/client';
@@ -21,7 +21,7 @@ import { useAsyncData } from '../features/studium/useAsyncData';
 import { selection } from '../lib/haptics';
 import { STUDIUM_ATTENDANCE_LABELS, type StudiumAttendance, type StudiumEvent, type StudiumEventPatch } from '../studium/types';
 import { activeHints, attendanceIcon, eventDate, eventTitle, formatTimeRange, formatWeekdayDate, seriesColor } from '../studium/utils';
-import { useAppState, useRevision } from '../state/AppStateContext';
+import { useAppActions, useRevision } from '../state/AppStateContext';
 import { useApi } from '../state/AuthContext';
 import { useTheme } from '../theme';
 
@@ -39,7 +39,7 @@ function EventSheet() {
   const id = numberParam(params.id);
   const api = useApi();
   const toast = useToast();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const revision = useRevision('studium');
   const { colors, space } = useTheme();
   const [saving, setSaving] = useState(false);
@@ -49,7 +49,11 @@ function EventSheet() {
     if (id === null) throw new Error('Kein Termin angegeben.');
     return api.studium.event(id);
   }, [api, id, revision]);
-  const { data: event, error, loading, reload, mutate } = useAsyncData<StudiumEvent>(load, 'Der Termin konnte nicht geladen werden.');
+  const eventCache = useMemo(
+    () => (id !== null ? { cacheKey: `studium:event:${id}`, staleTimeMs: 30_000, tags: ['studium'] as const } : undefined),
+    [id],
+  );
+  const { data: event, error, loading, reload, mutate } = useAsyncData<StudiumEvent>(load, 'Der Termin konnte nicht geladen werden.', eventCache);
 
   const patch = async (change: StudiumEventPatch) => {
     if (!event || saving) return;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, ScrollView, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,7 +8,7 @@ import { Banner, Button, Chip, EmptyState, SheetContainer, SheetHeader, ToastPro
 import { TaskCard } from '../features/ablage/TaskCard';
 import { TASK_FILTERS, isTaskActive, statusesForFilter, type TaskFilter } from '../features/ablage/taskLogic';
 import { usePagedList } from '../features/ablage/usePagedList';
-import { useAppState, useRevision } from '../state/AppStateContext';
+import { useAppActions, useRevision } from '../state/AppStateContext';
 import { useApi } from '../state/AuthContext';
 import { useTheme } from '../theme';
 
@@ -26,6 +26,8 @@ function openDocument(id: number) {
   router.push({ pathname: '/dokument/[id]', params: { id: String(id) } });
 }
 
+const keyExtractor = (task: PaperlessTask) => String(task.id);
+
 /** `/aufgaben`: background work of the server with status, result and acknowledgement. */
 export function TasksScreen() {
   return (
@@ -37,7 +39,7 @@ export function TasksScreen() {
 
 function TasksSheet() {
   const { paperless } = useApi();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const { showToast } = useToast();
   const { space } = useTheme();
   const revision = useRevision('tasks');
@@ -90,12 +92,13 @@ function TasksSheet() {
 
 function TaskList({ filter, onPoll }: { filter: TaskFilter; onPoll: () => Promise<void> }) {
   const { paperless } = useApi();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const { showToast } = useToast();
   const { colors, space } = useTheme();
   const insets = useSafeAreaInsets();
   const revision = useRevision('tasks');
   const [acknowledging, setAcknowledging] = useState<number[]>([]);
+  const acknowledgingSet = useMemo(() => new Set(acknowledging), [acknowledging]);
 
   const fetchPage = useCallback(
     (page: number, pageSize: number) => {
@@ -104,7 +107,11 @@ function TaskList({ filter, onPoll }: { filter: TaskFilter; onPoll: () => Promis
     },
     [paperless, filter],
   );
-  const list = usePagedList<PaperlessTask>(fetchPage, PAGE_SIZE, revision, 'Aufgaben konnten nicht geladen werden.');
+  const cacheOptions = useMemo(
+    () => ({ cacheKey: `tasks:list:${filter}`, tags: ['tasks'] as const, staleTimeMs: 10_000 }),
+    [filter],
+  );
+  const list = usePagedList<PaperlessTask>(fetchPage, PAGE_SIZE, revision, 'Aufgaben konnten nicht geladen werden.', cacheOptions);
   const { reload } = list;
 
   const hasActive = list.items.some(isTaskActive);
@@ -119,31 +126,55 @@ function TaskList({ filter, onPoll }: { filter: TaskFilter; onPoll: () => Promis
     }, [hasActive, reload, onPoll]),
   );
 
-  const acknowledge = async (task: PaperlessTask) => {
-    setAcknowledging((prev) => [...prev, task.id]);
-    try {
-      await paperless.tasks.acknowledge([task.id]);
-      invalidate('tasks');
-      showToast('Aufgabe quittiert', { tone: 'success' });
-    } catch (error) {
-      showToast(describeApiError(error, 'Quittieren fehlgeschlagen.'), { tone: 'error' });
-    } finally {
-      setAcknowledging((prev) => prev.filter((id) => id !== task.id));
-    }
-  };
+  const acknowledge = useCallback(
+    async (task: PaperlessTask) => {
+      setAcknowledging((prev) => [...prev, task.id]);
+      try {
+        await paperless.tasks.acknowledge([task.id]);
+        invalidate('tasks');
+        showToast('Aufgabe quittiert', { tone: 'success' });
+      } catch (error) {
+        showToast(describeApiError(error, 'Quittieren fehlgeschlagen.'), { tone: 'error' });
+      } finally {
+        setAcknowledging((prev) => prev.filter((id) => id !== task.id));
+      }
+    },
+    [paperless, invalidate, showToast],
+  );
+
+  const onAcknowledge = useCallback(
+    (task: PaperlessTask) => {
+      void acknowledge(task);
+    },
+    [acknowledge],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: PaperlessTask }) => (
+      <TaskCard
+        task={item}
+        acknowledging={acknowledgingSet.has(item.id)}
+        onAcknowledge={onAcknowledge}
+        onOpenDocument={openDocument}
+      />
+    ),
+    [acknowledgingSet, onAcknowledge],
+  );
+
+  const handleEndReached = useCallback(() => {
+    if (list.hasMore && !list.error) void list.loadMore();
+  }, [list]);
 
   return (
     <FlatList
       data={list.items}
-      keyExtractor={(task) => String(task.id)}
-      renderItem={({ item }) => (
-        <TaskCard
-          task={item}
-          acknowledging={acknowledging.includes(item.id)}
-          onAcknowledge={() => void acknowledge(item)}
-          onOpenDocument={openDocument}
-        />
-      )}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      extraData={acknowledgingSet}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      updateCellsBatchingPeriod={40}
       contentContainerStyle={{ gap: space.sm, paddingBottom: Math.max(insets.bottom, space.md) }}
       refreshControl={
         <RefreshControl
@@ -174,9 +205,7 @@ function TaskList({ filter, onPoll }: { filter: TaskFilter; onPoll: () => Promis
       }
       ListFooterComponent={list.loadingMore ? <ActivityIndicator color={colors.textSecondary} /> : undefined}
       onEndReachedThreshold={0.4}
-      onEndReached={() => {
-        if (list.hasMore && !list.error) void list.loadMore();
-      }}
+      onEndReached={handleEndReached}
     />
   );
 }

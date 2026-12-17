@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Icon, Text } from '../../components';
 import { STUDIUM_PROBLEM_TEXTS, type StudiumEvent, type StudiumUnassignedDocument } from '../../studium/types';
@@ -18,14 +18,14 @@ function nowMinutes(): number | null {
  * Week view: day headers, all-day row, "Dokumente ohne Termin" row and the
  * 07:00–20:00 time grid with overlapping events side by side.
  */
-export function WeekGrid({ columns, width }: { columns: WeekColumn[]; width: number }) {
+export const WeekGrid = memo(function WeekGrid({ columns, width }: { columns: WeekColumn[]; width: number }) {
   const { colors, space, radius } = useTheme();
   const [docsExpanded, setDocsExpanded] = useState(false);
   const colWidth = Math.max(0, (width - GUTTER) / 7);
   const narrow = colWidth < 70;
-  const hasAllDay = columns.some((c) => c.allDay.length > 0);
-  const hasDocs = columns.some((c) => c.documents.length > 0);
-  const docIds = columns.flatMap((c) => c.documents.map((d) => d.id));
+  const hasAllDay = useMemo(() => columns.some((c) => c.allDay.length > 0), [columns]);
+  const hasDocs = useMemo(() => columns.some((c) => c.documents.length > 0), [columns]);
+  const docIds = useMemo(() => columns.flatMap((c) => c.documents.map((d) => d.id)), [columns]);
   const today = columns.find((c) => c.isToday);
   const now = today ? nowMinutes() : null;
 
@@ -162,9 +162,9 @@ export function WeekGrid({ columns, width }: { columns: WeekColumn[]; width: num
       </View>
     </View>
   );
-}
+});
 
-function EventTile({ event, top, height, left, width }: { event: StudiumEvent; top: number; height: number; left: number; width: number }) {
+const EventTile = memo(function EventTile({ event, top, height, left, width }: { event: StudiumEvent; top: number; height: number; left: number; width: number }) {
   const { colors, radius } = useTheme();
   const tile = useTileColors(event);
   const title = eventTitle(event);
@@ -215,10 +215,10 @@ function EventTile({ event, top, height, left, width }: { event: StudiumEvent; t
       ) : null}
     </Pressable>
   );
-}
+});
 
 /** Compact event chip (all-day row, month cells). */
-export function EventChip({ event, compact = false }: { event: StudiumEvent; compact?: boolean }) {
+export const EventChip = memo(function EventChip({ event, compact = false }: { event: StudiumEvent; compact?: boolean }) {
   const { radius } = useTheme();
   const tile = useTileColors(event);
   const title = eventTitle(event);
@@ -256,9 +256,9 @@ export function EventChip({ event, compact = false }: { event: StudiumEvent; com
       )}
     </Pressable>
   );
-}
+});
 
-function DocChip({ doc, onPress }: { doc: StudiumUnassignedDocument; onPress: () => void }) {
+const DocChip = memo(function DocChip({ doc, onPress }: { doc: StudiumUnassignedDocument; onPress: () => void }) {
   const { colors, radius } = useTheme();
   const problem = !!doc.problem;
   const label = [doc.title, doc.correspondent_name, doc.problem ? STUDIUM_PROBLEM_TEXTS[doc.problem] : null].filter(Boolean).join(' · ');
@@ -286,7 +286,7 @@ function DocChip({ doc, onPress }: { doc: StudiumUnassignedDocument; onPress: ()
       </Text>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row' },

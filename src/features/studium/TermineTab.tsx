@@ -19,7 +19,7 @@ import {
   type StudiumEventPatch,
 } from '../../studium/types';
 import { eventTitle, moduleColor, seriesColor, seriesShort, summarizeSeries } from '../../studium/utils';
-import { useAppState, useRevision } from '../../state/AppStateContext';
+import { useAppActions, useRevision } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { EventRow } from './EventRow';
@@ -52,7 +52,7 @@ type Picker = 'module' | 'series' | null;
 export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null }) {
   const api = useApi();
   const toast = useToast();
-  const { invalidate } = useAppState();
+  const { invalidate } = useAppActions();
   const revision = useRevision('studium');
   const { colors, space, radius } = useTheme();
   const [filters, setFilters] = useState<StudiumEventFilterState>(() => initialEventFilters(initialSeriesId));
@@ -67,12 +67,16 @@ export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null
     setLimit(PAGE);
   };
 
-  // series for the pickers
+  // series for the pickers (cached & deduplicated across Studium screens)
   const loadSeries = useCallback(() => {
     void revision;
     return api.studium.series.list();
   }, [api, revision]);
-  const seriesData = useAsyncData(loadSeries, 'Die Veranstaltungen konnten nicht geladen werden.');
+  const seriesCache = useMemo(
+    () => ({ cacheKey: 'studium:series', staleTimeMs: 5 * 60_000, tags: ['studium'] as const, persist: true }),
+    [],
+  );
+  const seriesData = useAsyncData(loadSeries, 'Die Veranstaltungen konnten nicht geladen werden.', seriesCache);
   const allSeries = useMemo(() => seriesData.data ?? [], [seriesData.data]);
 
   // server side part of the filters
@@ -87,7 +91,15 @@ export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null
       series: series ?? undefined,
     });
   }, [api, from, to, correspondent, series, revision]);
-  const { data, error, loading, reload, mutate } = useAsyncData(loadEvents, 'Die Termine konnten nicht geladen werden.');
+  const eventsCache = useMemo(
+    () => ({
+      cacheKey: `studium:events:${from}|${to}|${correspondent ?? ''}|${series ?? ''}`,
+      staleTimeMs: 60_000,
+      tags: ['studium'] as const,
+    }),
+    [from, to, correspondent, series],
+  );
+  const { data, error, loading, reload, mutate } = useAsyncData(loadEvents, 'Die Termine konnten nicht geladen werden.', eventsCache);
   const events = useMemo(() => data ?? [], [data]);
 
   const modules = useMemo(() => {
@@ -95,7 +107,10 @@ export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null
     for (const s of allSeries) map.set(s.correspondent, s.correspondent_name ?? `#${s.correspondent}`);
     return Array.from(map, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
   }, [allSeries]);
-  const seriesOptions = allSeries.filter((s) => correspondent === null || s.correspondent === correspondent);
+  const seriesOptions = useMemo(
+    () => allSeries.filter((s) => correspondent === null || s.correspondent === correspondent),
+    [allSeries, correspondent],
+  );
 
   const visible = useMemo(
     () =>
@@ -123,35 +138,54 @@ export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null
   const isFiltered = Object.keys(filtersToParams(filters)).length > 0;
   const listOnly = !!filters.statuses.size || !!filters.attendance || filters.onlyPast;
 
-  const patchEvent = async (event: StudiumEvent, change: StudiumEventPatch) => {
-    setBusyId(event.id);
-    try {
-      const updated = await api.studium.patchEvent(event.id, change);
-      mutate((list) => list?.map((e) => (e.id === updated.id ? updated : e)));
-      invalidate('studium');
-    } catch (err) {
-      toast.showToast(describeApiError(err, 'Der Termin konnte nicht gespeichert werden.'), { tone: 'error' });
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const patchEvent = useCallback(
+    async (event: StudiumEvent, change: StudiumEventPatch) => {
+      setBusyId(event.id);
+      try {
+        const updated = await api.studium.patchEvent(event.id, change);
+        mutate((list) => list?.map((e) => (e.id === updated.id ? updated : e)));
+        invalidate('studium');
+      } catch (err) {
+        toast.showToast(describeApiError(err, 'Der Termin konnte nicht gespeichert werden.'), { tone: 'error' });
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [api, mutate, invalidate, toast],
+  );
+
+  const onSetDone = useCallback(
+    (event: StudiumEvent, done: boolean) => {
+      void patchEvent(event, { done });
+    },
+    [patchEvent],
+  );
+  const onPickAttendance = useCallback((event: StudiumEvent) => {
+    setAttendanceFor(event);
+  }, []);
 
   const selectedModule = modules.find((m) => m.id === correspondent);
   const selectedSeries = allSeries.find((s) => s.id === series);
 
-  const moduleOptions: PickerOption<number>[] = [
-    { value: 0, label: 'Alle Module' },
-    ...modules.map((m) => ({ value: m.id, label: m.name, dotColor: moduleColor(m.id) })),
-  ];
-  const seriesPickerOptions: PickerOption<number>[] = [
-    { value: 0, label: 'Alle Veranstaltungen' },
-    ...seriesOptions.map((s) => ({
-      value: s.id,
-      label: `${seriesShort(s)} – ${s.name}`,
-      section: s.correspondent_name ?? '',
-      dotColor: seriesColor({ color: s.color, correspondent: s.correspondent }),
-    })),
-  ];
+  const moduleOptions = useMemo<PickerOption<number>[]>(
+    () => [
+      { value: 0, label: 'Alle Module' },
+      ...modules.map((m) => ({ value: m.id, label: m.name, dotColor: moduleColor(m.id) })),
+    ],
+    [modules],
+  );
+  const seriesPickerOptions = useMemo<PickerOption<number>[]>(
+    () => [
+      { value: 0, label: 'Alle Veranstaltungen' },
+      ...seriesOptions.map((s) => ({
+        value: s.id,
+        label: `${seriesShort(s)} – ${s.name}`,
+        section: s.correspondent_name ?? '',
+        dotColor: seriesColor({ color: s.color, correspondent: s.correspondent }),
+      })),
+    ],
+    [seriesOptions],
+  );
   const attendancePickerOptions: PickerOption<string>[] = attendanceFor
     ? [
         { value: '', label: attendanceAutoLabel(attendanceFor), subtitle: 'nicht von Hand gesetzt' },
@@ -249,8 +283,8 @@ export function TermineTab({ initialSeriesId }: { initialSeriesId: number | null
                 <EventRow
                   event={event}
                   busy={busyId === event.id}
-                  onSetDone={(done) => void patchEvent(event, { done })}
-                  onPickAttendance={() => setAttendanceFor(event)}
+                  onSetDone={onSetDone}
+                  onPickAttendance={onPickAttendance}
                 />
               </View>
             ))}
