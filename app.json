@@ -1,0 +1,67 @@
+{
+  "expo": {
+    "name": "Paperless",
+    "slug": "paperless-mobile",
+    "scheme": "paperless",
+    "owner": "constiexpo",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      "expo-status-bar",
+      "expo-sharing",
+      "expo-web-browser"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.lifebook.paperless",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSLocalNetworkUsageDescription": "Paperless verbindet sich im lokalen Netzwerk mit deinem Paperless-Server.",
+        "NSCameraUsageDescription": "Paperless nutzt die Kamera, um Dokumente zu fotografieren und hochzuladen.",
+        "NSPhotoLibraryUsageDescription": "Paperless greift auf deine Fotos zu, damit du Bilder als Dokumente hochladen kannst."
+      }
+    },
+    "android": {
+      "package": "com.lifebook.paperless",
+      "adaptiveIcon": {
+        "backgroundColor": "#0671E3",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/f63aaca5-2021-4781-b639-d6bbf15d4af6"
+    },
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "defaultServerUrl": "https://paperless.pi",
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "f63aaca5-2021-4781-b639-d6bbf15d4af6"
+      }
+    }
+  }
+}
