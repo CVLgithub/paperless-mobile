@@ -8,7 +8,7 @@ import { useAppActions, useRevision } from '../../state/AppStateContext';
 import { useApi } from '../../state/AuthContext';
 import { useTheme } from '../../theme';
 import { createdLabel, describeDateResult, visibleGapEntries } from './logic';
-import { openAssign, openDocument } from './navigation';
+import { leaveSheet, openAssign, openDocument } from './navigation';
 import { InlineState, LinkText } from './ui';
 import { useAsyncData } from './useAsyncData';
 
@@ -22,7 +22,8 @@ interface GapDocument {
 
 /**
  * "Passende Dokumente" of a gap: documents of the module without an event,
- * created up to three days before or after it.
+ * created up to three days before or after it. Part of the event sheet: its
+ * links close the sheet first.
  */
 export function GapDocumentsSection({ event }: { event: StudiumEvent }) {
   const api = useApi();
@@ -125,7 +126,7 @@ export function GapDocumentsSection({ event }: { event: StudiumEvent }) {
               ]}
             >
               <View style={{ gap: 2 }}>
-                <LinkText label={entry.document.title} onPress={() => openDocument(entry.document.id, ids)} />
+                <LinkText label={entry.document.title} onPress={() => leaveSheet(() => openDocument(entry.document.id, ids))} />
                 <Text variant="footnote" color="textSecondary">
                   {createdLabel(entry.document.created)}
                   {entry.keptWithoutEvent ? ' · Ohne Termin' : ''}
@@ -147,7 +148,7 @@ export function GapDocumentsSection({ event }: { event: StudiumEvent }) {
                   size="small"
                   variant="secondary"
                   disabled={saving !== null}
-                  onPress={() => openAssign(entry.document.id, event.id)}
+                  onPress={() => leaveSheet(() => openAssign(entry.document.id, event.id))}
                 />
               </View>
             </View>

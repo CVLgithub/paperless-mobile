@@ -38,6 +38,17 @@ export function openSeriesEvents(seriesId: number): void {
   router.dismissTo({ pathname: '/(tabs)/studium', params: { tab: 'termine', seriesId: String(seriesId) } });
 }
 
+/**
+ * For links in a sheet (the event sheet): closes the sheet, then opens the
+ * next route over what lies beneath. Pushed onto the sheet instead, iOS shows
+ * a page as a second sheet stacked on it and the first one stays open.
+ * The routing queue runs both steps in order.
+ */
+export function leaveSheet(open: () => void): void {
+  if (router.canDismiss()) router.dismiss();
+  open();
+}
+
 /** Number param of the route (`"12"` → 12), `null` if missing or invalid. */
 export function numberParam(value: string | string[] | undefined): number | null {
   const raw = Array.isArray(value) ? value[0] : value;

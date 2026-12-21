@@ -17,7 +17,7 @@ import {
 import { ServerLevelBanner } from '../features/studium/gate';
 import { GapDocumentsSection } from '../features/studium/GapDocumentsSection';
 import { ATTENDANCE_OPTIONS, effectiveAttendanceLabel } from '../features/studium/logic';
-import { numberParam, openDocument, openSeriesEvents, openStudiumSettings } from '../features/studium/navigation';
+import { leaveSheet, numberParam, openDocument, openSeriesEvents, openStudiumSettings } from '../features/studium/navigation';
 import { Card, ColorDot, DocTypeChip, HintChip, InfoLine, InlineState, Row, StatusChip } from '../features/studium/ui';
 import { useAsyncData } from '../features/studium/useAsyncData';
 import { impactLight, selection } from '../lib/haptics';
@@ -27,7 +27,11 @@ import { useAppActions, useRevision } from '../state/AppStateContext';
 import { useApi } from '../state/AuthContext';
 import { useTheme } from '../theme';
 
-/** Details of an event: documents, gap actions, attendance, overflow admin menu. */
+/**
+ * Details of an event: documents, gap actions, attendance, overflow admin menu.
+ * Links (documents, "Zuordnen", settings) close the sheet; changes
+ * (attendance, done, cancelled) keep it open to show the result.
+ */
 export function StudiumEventScreen() {
   return (
     <ToastProvider inSheet>
@@ -123,7 +127,7 @@ function EventSheet() {
               ? {
                   label: 'Veranstaltung bearbeiten',
                   icon: 'settings',
-                  onPress: () => openStudiumSettings(event.series!.id),
+                  onPress: () => leaveSheet(() => openStudiumSettings(event.series!.id)),
                 }
               : null,
           ]}
@@ -169,7 +173,7 @@ function EventSheet() {
                 key={doc.id}
                 onPress={() => {
                   impactLight();
-                  openDocument(doc.id, docIds);
+                  leaveSheet(() => openDocument(doc.id, docIds));
                 }}
                 accessibilityRole="link"
                 accessibilityLabel={`Dokument ${doc.title}`}
