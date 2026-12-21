@@ -11,11 +11,12 @@
 #
 # The snapshot contains tracked and staged files plus everything in .maestro/.
 # It is pushed to the PUBLIC repository (branch sim/run, overwritten every time);
-# your branch and your index stay untouched.
+# your branch and your index stay untouched. scripts/ios-sim/check-public.sh
+# stops the push when it finds something that looks sensitive.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 device='iPhone 17'
 video=false
@@ -57,6 +58,8 @@ if [ -z "$run_id" ]; then
     echo "$untracked" | sed 's/^/  /' >&2
   fi
   tree=$(snapshot write-tree)
+  # Everything below becomes public: stop if it looks sensitive.
+  scripts/ios-sim/check-public.sh "$tree" || exit 3
   # no parent: local commits and their history are not published
   commit=$(git commit-tree "$tree" -m "ios-sim snapshot $(date -u +%FT%TZ) $RANDOM")
   git push --quiet --force origin "$commit:refs/heads/sim/run"

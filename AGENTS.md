@@ -101,6 +101,19 @@ Tests importieren nur reine Module (kein react-native/expo zur Laufzeit; Typen p
 `import type`, keine enums/Parameter-Properties). Matcher: `src/testing/expect.ts`.
 Assets neu erzeugen: `python3 scripts/generate-assets.py`.
 
+## Keine sensiblen Daten (harte Regel)
+
+Dieses Repo ist öffentlich. Es darf **nie** etwas Sensibles gepusht oder in Tests verwendet werden, auch nicht
+kurz oder auf einem Nebenbranch: Gelöschtes bleibt über Historie, Actions-Ergebnisse und Kopien abrufbar.
+
+- Sensibel sind Passwörter, Tokens, Schlüssel, `.env`-Dateien, echte Dokumente, Datenbanken, Exporte, Screenshots
+  mit echten Daten, Namen, Adressen, Mailadressen, Nutzer-IDs und Gesundheits- oder Studiendaten.
+- Tests nutzen ausschließlich erfundene Daten und nie einen echten Server oder ein echtes Konto.
+- Vor jedem Push den kompletten Diff lesen. `scripts/ios-sim.sh` prüft zusätzlich automatisch
+  (`scripts/ios-sim/check-public.sh`). Die Prüfung erkennt nur typische Muster, sie ersetzt das Lesen nicht.
+  Schlägt sie an, die Daten entfernen und nicht die Prüfung umgehen.
+- Im Zweifel nicht pushen und nachfragen.
+
 ## iPhone-Simulator (für Agents)
 
 Auf dem Lifebook gibt es keinen iOS-Simulator. `scripts/ios-sim.sh` startet die App stattdessen auf
@@ -126,7 +139,7 @@ scripts/ios-sim.sh --fetch <run-id>                   # später warten und Ergeb
 
 **Alles daran ist öffentlich.** Der aktuelle Arbeitsstand (versionierte und mit `git add` vorgemerkte Dateien
 sowie `.maestro/`) wird auf den Branch `sim/run` im öffentlichen Repo gepusht, auch ohne Commit. Ergebnisse
-liegen 3 Tage öffentlich bei GitHub. Deshalb nie echte Zugangsdaten, Tokens oder persönliche Daten verwenden.
+liegen 3 Tage öffentlich bei GitHub. Es gilt „Keine sensiblen Daten".
 `sim/run` nicht löschen, daran hängt der Build-Cache.
 
 Die App spricht dort mit `scripts/ios-sim/mock-server.mjs` (erfundene Dokumente, Login `demo` mit beliebigem Passwort, nur `falsch` wird abgelehnt), nie mit
