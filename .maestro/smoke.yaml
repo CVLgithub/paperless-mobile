@@ -1,0 +1,26 @@
+# Login, all tabs and one document. Copy this file as a starting point for own flows.
+appId: com.lifebook.paperless
+---
+- runFlow: common/login.yaml
+- takeScreenshot: 01-uebersicht
+- tapOn: "Studium"
+- waitForAnimationToEnd
+- takeScreenshot: 02-studium
+- tapOn: "Ablage"
+- extendedWaitUntil:
+    visible: "Korrespondenten.*"
+    timeout: 15000
+- takeScreenshot: 03-ablage
+# via the overview: "Dokumente" is also a heading on this page
+- tapOn: "Übersicht"
+- tapOn: "Dokumente gesamt: 6"
+- extendedWaitUntil:
+    visible: ".*Haftpflicht Vertrag.*"
+    timeout: 15000
+- takeScreenshot: 04-dokumente
+- tapOn: ".*Haftpflicht Vertrag.*"
+- extendedWaitUntil:
+    notVisible: "Posteingang"
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: 05-dokument

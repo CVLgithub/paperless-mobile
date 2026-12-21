@@ -1,0 +1,76 @@
+# iPhone simulator for agents. Started by scripts/ios-sim.sh, which pushes a
+# throwaway snapshot of the working tree to the branch `sim/run`.
+# One fixed branch on purpose: Actions caches are only shared within a branch.
+name: ios-simulator
+on:
+  push:
+    branches:
+      - sim/run
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: iPhone simulator
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '600000'
+      LANG: en_US.UTF-8
+      # mock server on the runner, never a real Paperless (results are public)
+      PAPERLESS_DEFAULT_URL: http://localhost:8099
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fingerprint of the native part
+        id: native
+        run: echo "key=ios-app-$(scripts/ios-sim/native-key.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native app
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ios-sim-build
+          key: ${{ steps.native.outputs.key }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build native app
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/ios-sim/build.sh
+
+      - name: Save native app
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .ios-sim-build
+          key: ${{ steps.native.outputs.key }}
+
+      - name: Put current JavaScript into the app
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: scripts/ios-sim/bundle-js.sh
+
+      - name: Run flows on the simulator
+        run: scripts/ios-sim/run.sh
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-sim
+          path: ios-sim-out
+          retention-days: 3
+          if-no-files-found: warn

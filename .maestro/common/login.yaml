@@ -1,0 +1,26 @@
+# Fresh start and login at the mock server (scripts/ios-sim/mock-server.mjs).
+appId: com.lifebook.paperless
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil:
+    visible: "Anmelden"
+    timeout: 60000
+- tapOn:
+    id: login-username
+- inputText: demo
+# "next" moves on to the password; a tap could hit the opening keyboard
+- pressKey: Enter
+- inputText: demo
+- pressKey: Enter
+# iOS offers to save the password
+- extendedWaitUntil:
+    visible: "Dokumente gesamt.*|Passwort sichern.*|Später"
+    timeout: 60000
+- tapOn:
+    text: "Später|Nicht jetzt|Not Now"
+    optional: true
+- extendedWaitUntil:
+    visible: "Dokumente gesamt: 6"
+    timeout: 30000
