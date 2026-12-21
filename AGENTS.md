@@ -119,7 +119,7 @@ scripts/ios-sim.sh --fetch <run-id>                   # später warten und Ergeb
 1. Flow in `.maestro/` schreiben (Vorlage: `smoke.yaml`), mit `takeScreenshot` an jeder wichtigen Stelle.
    Elemente über sichtbaren Text oder `accessibilityLabel` ansprechen. Der Text muss ganz passen (Regex);
    bei Knöpfen mit Icon gehört das Icon-Zeichen dazu, also z. B. `".*, Start"`. Eingabefelder brauchen eine `testID` (Flow: `id: …`), ein Tipp auf die Beschriftung reicht nicht.
-2. Skript im Hintergrund starten. Es dauert etwa 12 Minuten, nach Änderungen an Paketen, `app.json` oder
+2. Skript im Hintergrund starten. Es dauert etwa 15 Minuten, nach Änderungen an Paketen, `app.json` oder
    Icons 25 bis 35, weil die App dann neu gebaut wird.
 3. Screenshots ansehen, nicht nur auf „success" achten. Bei Fehlern helfen `maestro.log`, `app.log`,
    `screenshots/*-FAILED-*.png` und `*-FAILED-elements.json` (Elemente auf diesem Bildschirm).
