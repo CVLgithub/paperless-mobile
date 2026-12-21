@@ -220,6 +220,7 @@ export function LoginScreen() {
 
               <TextField
                 label="Benutzername"
+                testID="login-username"
                 icon="user"
                 value={username}
                 onChangeText={(value) => {
@@ -237,6 +238,7 @@ export function LoginScreen() {
               <TextField
                 ref={passwordRef}
                 label="Passwort"
+                testID="login-password"
                 icon="lock"
                 secure
                 value={password}
